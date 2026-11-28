@@ -368,5 +368,16 @@
   },
   "这条帖子": "Cette publication",
   "没认出这是哪条帖子。打开这条帖子，在帖子页上再下。": "Impossible de savoir de quelle publication il s’agit. Ouvrez la publication et téléchargez-la depuis sa page.",
-  "这条帖子里没找到图片。": "Aucune image trouvée dans cette publication."
+  "这条帖子里没找到图片。": "Aucune image trouvée dans cette publication.",
+  "打开 Captae 并放进素材库": "Ouvrir Captae et ajouter à la Bibliothèque",
+  "不要了": "Abandonner",
+  "还没放进素材库": "Pas encore dans la Bibliothèque",
+  "录到的 {n} 页、{files} 个文件（{size}）先留在 Captae 的暂存文件夹里，一天内都能放进素材库。": {
+    "one": "La {n} page et les {files} fichiers ({size}) enregistrés restent dans le dossier temporaire de Captae. Vous pouvez les ajouter à la Bibliothèque pendant un jour.",
+    "other": "Les {n} pages et les {files} fichiers ({size}) enregistrés restent dans le dossier temporaire de Captae. Vous pouvez les ajouter à la Bibliothèque pendant un jour."
+  },
+  "Captae 在录的时候关掉了。": "Captae a été fermé pendant l’enregistrement.",
+  "连不上 Captae。": "Impossible de joindre Captae.",
+  "Captae 很久没把它放进素材库。": "Captae a mis trop de temps à l’ajouter à la Bibliothèque.",
+  "录到的东西已经不在了，再复刻一次吧。": "L’enregistrement n’existe plus. Clonez à nouveau le site."
 }

@@ -371,5 +371,16 @@
   },
   "这条帖子": "Dieser Beitrag",
   "没认出这是哪条帖子。打开这条帖子，在帖子页上再下。": "Unklar, welcher Beitrag das ist. Öffne den Beitrag und lade ihn von seiner Seite herunter.",
-  "这条帖子里没找到图片。": "In diesem Beitrag wurden keine Bilder gefunden."
+  "这条帖子里没找到图片。": "In diesem Beitrag wurden keine Bilder gefunden.",
+  "打开 Captae 并放进素材库": "Captae öffnen und zur Mediathek hinzufügen",
+  "不要了": "Verwerfen",
+  "还没放进素材库": "Noch nicht in der Mediathek",
+  "录到的 {n} 页、{files} 个文件（{size}）先留在 Captae 的暂存文件夹里，一天内都能放进素材库。": {
+    "one": "Die aufgezeichnete {n} Seite und {files} Dateien ({size}) bleiben im Zwischenordner von Captae. Du kannst sie innerhalb eines Tages zur Mediathek hinzufügen.",
+    "other": "Die aufgezeichneten {n} Seiten und {files} Dateien ({size}) bleiben im Zwischenordner von Captae. Du kannst sie innerhalb eines Tages zur Mediathek hinzufügen."
+  },
+  "Captae 在录的时候关掉了。": "Captae wurde während der Aufnahme beendet.",
+  "连不上 Captae。": "Captae ist nicht erreichbar.",
+  "Captae 很久没把它放进素材库。": "Captae hat es zu lange nicht zur Mediathek hinzugefügt.",
+  "录到的东西已经不在了，再复刻一次吧。": "Die Aufnahme ist nicht mehr da. Klone die Website noch einmal."
 }

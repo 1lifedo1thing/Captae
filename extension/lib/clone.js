@@ -9,7 +9,9 @@
  *   录的时候绕过网站自己的 Service Worker；缓存照常用（关掉缓存时每个请求都带 no-cache，Cloudflare 会给人机验证页），从缓存拿的响应体也读得到。
  * - 边录边交：每个响应拿到就经插件宿主分块写进 Captae 的暂存文件夹（`files/<主机>/<路径>`），内存里只留清单；每页录完再存一份定格版（content.js 跑 lib/snapshot.js）
  *   和整页截图；最后写清单 `captae-site.json`，让 Captae 放进素材库（web.rs），回放见 crates/captae-core/src/site.rs。
- * - 录制时浏览器顶上会出现 Chrome 的横条「“Captae”已开始调试此浏览器」，录完就消失。用户点了横条上的「取消」、关掉录制窗口：当成「停止并保存」。 */
+ * - 录制时浏览器顶上会出现 Chrome 的横条「“Captae”已开始调试此浏览器」，录完就消失。用户点了横条上的「取消」、关掉录制窗口：当成「停止并保存」。
+ * - 暂存只在用户点「取消」、或者什么都没录到时删。录完以后放进素材库没成（录的几分钟里 Captae 退出了、更新重启了……）暂存留着，
+ *   卡片给「打开 Captae 并放进素材库」（retry 重发 web-import）、「不要了」（discard）；没人管的一天以后由宿主删。 */
 import { tr } from './i18n.js';
 
 const MAX_PAGES = 30;
@@ -17,8 +19,10 @@ const MAX_BODY = 50e6;
 const MAX_TOTAL = 1e9;
 const TEXT_CHUNK = 1e6;   // 一块多少个字（一个汉字 UTF-8 三个字节，宿主一条消息最多 8 MB）
 const B64_CHUNK = 6e6;    // base64 一块多少个字符（4 的倍数）
-/* 同站网页里不跟的：登录、退出、注册、购物车、账号设置这类，和下载文件、图片 */
-const SKIP_LINK = /(log|sign)[-_]?(out|in|up)\b|\/(register|cart|checkout|account|settings|wp-admin|cdn-cgi)\b/i;
+/* 同站网页里不跟的：登录、退出、注册、退订、删除这类会改账号状态的，购物车、账号设置，和下载文件、图片。
+ * 路径和参数一起看：退出写在参数里的也拦（MediaWiki 的 Special:UserLogout、phpBB 的 ucp.php?mode=logout、?action=logout）；链接文字另看 SKIP_TEXT */
+const SKIP_LINK = /(log|sign)[-_]?(out|off)|(log|sign)[-_]?(in|up)(?![a-z])|unsubscribe|delete|remove|deactivate|\/(register|cart|checkout|account|settings|wp-admin|wp-login\.php|cdn-cgi)(?![a-z])/i;
+const SKIP_TEXT = /(log|sign)\s*(out|off)|unsubscribe|delete|remove|deactivate|退出|登出|注销|退订|删除|移除|ログアウト|로그아웃/i;
 const SKIP_EXT = /\.(pdf|zip|rar|7z|gz|tgz|dmg|exe|msi|pkg|deb|apk|ipa|iso|mp4|mov|webm|mkv|mp3|wav|flac|m4a|png|jpe?g|gif|webp|avif|svg|ico|xml|rss|atom|json|txt|csv|xlsx?|docx?|pptx?)$/i;
 const EXT_OF = {
   'text/html': '.html', 'application/xhtml+xml': '.html', 'text/css': '.css', 'text/javascript': '.js', 'application/javascript': '.js', 'application/x-javascript': '.js',
@@ -45,8 +49,24 @@ function b64bytes(s) {
   for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i);
   return b;
 }
-const SAFE = s => s.replace(/[<>:"\\|?*\u0000-\u001f]/g, '_').replace(/^\.+$/, '_').replace(/[. ]+$/, '_').slice(0, 100);
+/* Windows 的保留设备名：带扩展名也算（nul.js、aux.css、con/），看第一个点前面那段，和 crates/captae-core/src/util.rs 的 reserved_name 一样 */
+const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])$/i;
+/** 路径里的一段 → 三个系统都能用的名字（文件可能拷到 Windows 上）。回放、AI 复刻都按清单里记的这个名字找文件 */
+function SAFE(s) {
+  const t = s.replace(/[<>:"\\|?*\u0000-\u001f]/g, '_').replace(/^\.+$/, '_').replace(/[. ]+$/, '_').slice(0, 100);
+  return RESERVED.test(t.split('.')[0].trimEnd()) ? '_' + t : t;
+}
 function decodeSeg(s) { try { return decodeURIComponent(s); } catch { return s; } }
+/** 交给宿主、写进文件的字符串先去掉孤立的代理项（截在 emoji 中间的、网页标题本身就带的）：JSON 里会写成 \ud83d 这种转义，Captae 读不了 */
+const well = s => String(s ?? '').toWellFormed();
+/** 按码点截到 n 个字，不切开代理对 */
+function cut(s, n) {
+  let out = '', k = 0;
+  for (const ch of well(s)) { if (k++ >= n) break; out += ch; }
+  return out;
+}
+/** JSON.stringify，里面的字符串都先 toWellFormed */
+const wellJson = v => JSON.stringify(v, (k, x) => (typeof x === 'string' ? x.toWellFormed() : x));
 
 /** 网址 → 文件夹里的路径：files/<主机>/<路径>。没有扩展名的（/docs、/）放成 <路径>/index<按类型的扩展名>，
  *  带参数的文件名后面加参数的 hash；三个系统都不许的字符换掉（文件可能拷到 Windows 上）；重名加 -2、-3 */
@@ -67,6 +87,12 @@ function filePath(u, mime, used) {
   return p;
 }
 
+/** 同站网页里这个链接要不要跳过：路径加参数（解码后）、链接文字 */
+export function skipLink(x, text = '') {
+  const path = decodeSeg(x.pathname + x.search);
+  return SKIP_LINK.test(path) || SKIP_EXT.test(x.pathname) || (!!text && SKIP_TEXT.test(text));
+}
+
 /** 是不是人机验证页：Cloudflare 的验证页有 window._cf_chl_opt，标题是「Just a moment…」「请稍候…」这类、页面里有 challenge-platform 的脚本 */
 const CHALLENGE = `(() => !!window._cf_chl_opt || !!document.querySelector('#challenge-form, #challenge-stage, #cf-challenge-running')
   || (/just a moment|请稍候|attention required|checking your browser|verify you are human|one more step/i.test(document.title || '')
@@ -82,11 +108,11 @@ const SCROLL = `(async () => {
 })()`;
 
 /**
- * native(type, payload, timeout)：background.js 里和插件宿主说话的那个函数。
+ * native(type, payload, timeout)：background.js 里和插件宿主说话的那个函数；webImport(session, kind, meta, launch)：放进素材库（等后台挪完）。
  * 返回 { start, stop, busy }。start 立刻返回，进度和结果用 notify(msg) 发给原来的标签页（content.js 的卡片）：
  *   { t: 'clone-progress', page, pages, files, bytes }、{ t: 'clone-done', id, pages, files, bytes }、{ t: 'clone-failed', e, code }、{ t: 'clone-cancelled' }
  */
-export function createCloner({ native }) {
+export function createCloner({ native, webImport }) {
   let run = null;
   const waiters = new Map();   // CDP 事件名 → [resolve]
 
@@ -126,6 +152,9 @@ export function createCloner({ native }) {
       const ct = Object.keys(h).find(k => k.toLowerCase() === 'content-type');
       q.s = p.response.status;
       q.t = (ct && h[ct]) || p.response.mimeType || '';
+      // 206（视频分段读）记下 Content-Range：回放时看录下的是不是完整文件（site.rs 的 ranged）
+      const cr = Object.keys(h).find(k => k.toLowerCase() === 'content-range');
+      q.cr = (cr && h[cr]) || '';
       q.mime = (p.response.mimeType || q.t.split(';')[0] || '').toLowerCase().trim();
     } else if (method === 'Network.loadingFinished') {
       const q = r.pending.get(p.requestId);
@@ -159,6 +188,7 @@ export function createCloner({ native }) {
       if (all.length) b = await sha256(all);
     } else if (post) b = await sha256(new TextEncoder().encode(post));
     const e = { m: q.m, u: q.u, b, s: q.s, t: q.t, loc: '', f: '' };
+    if (q.cr) e.cr = q.cr;
     // 同一个请求（几页共用的脚本、样式、图片）只存第一次的那一份：回放时也是按第一份回
     const key = `${q.m} ${q.u} ${b}`;
     if (r.keys.has(key)) return;
@@ -171,7 +201,7 @@ export function createCloner({ native }) {
         if (!body.base64Encoded && /^(text\/|application\/(json|javascript|x-javascript|xml|xhtml\+xml)|image\/svg)/i.test(q.mime || '')) e.t = `${q.mime}; charset=utf-8`;
         const f = filePath(q.u, q.mime, r.used);
         try {
-          await upload(r, f, body.body, body.base64Encoded);
+          await upload(r.session, f, body.body, body.base64Encoded);
           e.f = f;
           r.files++;
           r.bytes += size;
@@ -181,13 +211,14 @@ export function createCloner({ native }) {
     r.entries.push(e);
   }
 
-  /** 经宿主分块写进暂存文件夹；同一个文件的几块一块写完再写下一块 */
-  async function upload(r, path, data, b64) {
+  /** 经宿主分块写进暂存文件夹；同一个文件的几块一块写完再写下一块。文字不在代理对中间切开，每块再 toWellFormed */
+  async function upload(session, path, data, b64) {
     const step = b64 ? B64_CHUNK : TEXT_CHUNK;
     for (let i = 0, k = 0; i < data.length || k === 0; k++) {
       let j = Math.min(data.length, i + step);
       if (!b64 && j < data.length && /[\uD800-\uDBFF]/.test(data[j - 1])) j--;
-      await native('web-put', { session: r.session, path, [b64 ? 'b64' : 'text']: data.slice(i, j), append: k > 0 }, 60000);
+      const part = data.slice(i, j);
+      await native('web-put', { session, path, [b64 ? 'b64' : 'text']: b64 ? part : part.toWellFormed(), append: k > 0 }, 60000);
       i = j;
     }
   }
@@ -207,16 +238,17 @@ export function createCloner({ native }) {
     while (r.grabs.size && Date.now() - t0 < 60000) await sleep(150);
   }
 
-  /** 同站网页：同一个源的链接，去掉 # 后面，按出现的顺序，不要登录、退出、下载文件这类 */
-  function pickLinks(start, hrefs) {
+  /** 同站网页：同一个源的链接，去掉 # 后面，按出现的顺序，不要登录、退出、删除、下载文件这类（路径加参数、链接文字都看）。links：[[地址, 文字]] */
+  function pickLinks(start, links) {
     const origin = new URL(start).origin, seen = new Set([stripHash(start)]), out = [];
-    for (const h of hrefs) {
+    for (const l of links) {
+      const [h, text] = Array.isArray(l) ? l : [l, ''];
       let x;
       try { x = new URL(h); } catch { continue; }
       if (x.origin !== origin || !/^https?:$/.test(x.protocol)) continue;
       x.hash = '';
       const u = x.href;
-      if (seen.has(u) || SKIP_LINK.test(x.pathname) || SKIP_EXT.test(x.pathname)) continue;
+      if (seen.has(u) || skipLink(x, text)) continue;
       seen.add(u);
       out.push(u);
       if (out.length >= MAX_PAGES - 1) break;
@@ -301,13 +333,13 @@ export function createCloner({ native }) {
     r.recording = false;
     await settleGrabs(r);
     const info = (await cdp('Runtime.evaluate', {
-      expression: `({ title: document.title, url: location.href, links: [...document.querySelectorAll('a[href]')].map(a => a.href), text: (document.querySelector('article, main') || document.body || {}).innerText || '' })`,
+      expression: `({ title: document.title, url: location.href, links: [...document.querySelectorAll('a[href]')].map(a => [a.href, (a.innerText || a.textContent || a.title || '').trim().slice(0, 80)]), text: (document.querySelector('article, main') || document.body || {}).innerText || '' })`,
       returnByValue: true,
     }).catch(() => null))?.result?.value || { title: '', url, links: [], text: '' };
     const page = { url: info.url || url, title: (info.title || '').trim(), snapshot: '', shot: '', outline: '' };
     if (n === 1) {
       r.info = info;
-      try { await upload(r, 'thumb.jpg', await shot(false), true); } catch { /* 没有缩略图 */ }
+      try { await upload(r.session, 'thumb.jpg', await shot(false), true); } catch { /* 没有缩略图 */ }
     }
     // 定格版：交给录制窗口里的网页部件跑存网页（lib/snapshot.js），它自己经宿主写进同一个暂存文件夹
     if (!r.stop) {
@@ -318,7 +350,7 @@ export function createCloner({ native }) {
       } catch { /* 这一页没有定格版 */ }
     }
     if (!r.stop) {
-      try { await upload(r, `shots/${tag}.jpg`, await shot(true), true); page.shot = `shots/${tag}.jpg`; } catch { /* 没有整页截图 */ }
+      try { await upload(r.session, `shots/${tag}.jpg`, await shot(true), true); page.shot = `shots/${tag}.jpg`; } catch { /* 没有整页截图 */ }
     }
     return page;
   }
@@ -345,8 +377,11 @@ export function createCloner({ native }) {
       for (let i = 0; i < r.list.length && !r.stop; i++) {
         r.page = i + 1;
         let p = null;
-        // 停下、取消时调试连接断开了，正在进行的那一步会报错：不算失败
-        try { p = await recordPage(r, r.list[i], i + 1); } catch (e) { if (!r.stop) throw e; }
+        // 停下、取消时调试连接断开了，正在进行的那一步会报错：不算失败。第一页以后的页没录成（人机验证没过之类）跳过这一页，前面录到的照样存
+        try { p = await recordPage(r, r.list[i], i + 1); } catch (e) {
+          if (r.stop) { /* 停下、取消 */ } else if (i === 0) throw e;
+          else r.skipped.push({ u: r.list[i], why: e.code || e.message || 'failed' });
+        }
         // 跳转到了已经录过的页（/old → /about.html）：跳转那一条已经记下了，这一页不再算一页
         if (p && !r.pages.some(x => stripHash(x.url) === stripHash(p.url))) r.pages.push(p);
         if (i === 0 && r.scope === 'site' && r.info) r.list.push(...pickLinks(r.start, r.info.links));
@@ -365,12 +400,45 @@ export function createCloner({ native }) {
     }
     await settleGrabs(r);
     if (!r.pages.length || !r.entries.some(e => e.f)) throw new Error(tr('什么都没录到：网页没打开，或者录制窗口一开始就被关掉了。'));
-    const title = r.pages[0].title || src.title || new URL(r.start).host;
+    // 收尾：写清单、放进素材库。从这里起失败了暂存都留着（卡片给重试），见 finish
+    const title = cut(r.pages[0].title || src.title || new URL(r.start).host, 300);
     const manifest = { version: 1, origin: new URL(r.start).origin, start: r.start, title, pages: r.pages, entries: r.entries, skipped: r.skipped, recordedAt: new Date().toISOString() };
-    await upload(r, 'captae-site.json', JSON.stringify(manifest), false);
-    const desc = (r.info?.text || '').replace(/\s+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
-    const res = await native('web-import', { session: r.session, kind: 'site', meta: { title, url: r.start, name: title, desc, pages: r.pages.length } }, 120000);
-    return { id: res.id, pages: r.pages.length, files: r.files, bytes: r.bytes, full: !!r.full };
+    const desc = cut((r.info?.text || '').replace(/\s+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(), 2000);
+    const job = { session: r.session, manifest: wellJson(manifest), uploaded: false, at: Date.now(),
+      meta: { title, url: r.start, name: title, desc, pages: r.pages.length }, stats: { pages: r.pages.length, files: r.files, bytes: r.bytes, full: !!r.full } };
+    jobs.set(job.session, job);
+    return finish(job);
+  }
+
+  /* ---------- 收尾和重试 ----------
+   * 清单写进暂存、让 Captae 放进素材库（webImport：桌面端先回话、后台挪文件，这里每秒问一次，挪得再久也不算失败）。
+   * 失败了暂存不删：没交完的记在内存里（清单还没写进去时要重写），清单写进去了另记一份在 storage.local（后台被 Chrome 停掉再起来也能重试）。 */
+  const jobs = new Map();
+  const KEPT = 'cloneKept';
+  async function keep(job) {
+    const all = (await chrome.storage.local.get(KEPT))[KEPT] || {};
+    for (const [k, v] of Object.entries(all)) if (Date.now() - (v.at || 0) > 864e5) delete all[k];
+    all[job.session] = { meta: job.meta, stats: job.stats, at: job.at };
+    await chrome.storage.local.set({ [KEPT]: all });
+  }
+  async function forget(session) {
+    jobs.delete(session);
+    const all = (await chrome.storage.local.get(KEPT))[KEPT] || {};
+    if (all[session]) { delete all[session]; await chrome.storage.local.set({ [KEPT]: all }); }
+  }
+  async function finish(job, launch = false) {
+    try {
+      if (!job.uploaded) {
+        await upload(job.session, 'captae-site.json', job.manifest, false);
+        job.uploaded = true;
+        await keep(job).catch(() => {});
+      }
+      const res = await webImport(job.session, 'site', job.meta, launch);
+      await forget(job.session).catch(() => {});
+      return { id: res.id, ...job.stats };
+    } catch (e) {
+      throw Object.assign(e instanceof Error ? e : new Error(String(e)), { keep: true });
+    }
   }
 
   return {
@@ -382,8 +450,34 @@ export function createCloner({ native }) {
         entries: [], skipped: [], used: new Set(), keys: new Set(), pages: [], list: [], page: 0, files: 0, bytes: 0, lastNet: 0, info: null };
       main(r, notify).then(
         v => notify(v ? { t: 'clone-done', ...v } : { t: 'clone-cancelled' }),
-        e => { native('web-cancel', { session: r.session }).catch(() => {}); notify({ t: 'clone-failed', e: e.message, code: e.code }); },
+        async e => {
+          // 录完了、放进素材库没成：暂存留着，卡片说清楚、给重试
+          if (e.keep) return notify({ t: 'clone-failed', e: e.message, code: e.code, retry: r.session, pages: r.pages.length, files: r.files, bytes: r.bytes });
+          // 录的时候就失败了（录制窗口打不开、人机验证没过、什么都没录到）：没有能放进素材库的，删掉暂存。
+          // 先等还在写的块写完（不然后到的块又把文件夹建回来；宿主那边取消以后也不再写）
+          r.stop = r.stop || 'fail';
+          await settleGrabs(r);
+          await native('web-cancel', { session: r.session }).catch(() => {});
+          notify({ t: 'clone-failed', e: e.message, code: e.code });
+        },
       ).finally(() => { if (run === r) run = null; });
+    },
+    /** 卡片上的「打开 Captae 并放进素材库」：再交一次（Captae 没开就打开它）。返回和 clone-done 一样的 { id, pages, files, bytes, full } */
+    async retry(session) {
+      let job = jobs.get(session);
+      if (!job) {
+        const kept = ((await chrome.storage.local.get(KEPT))[KEPT] || {})[session];
+        if (!kept) throw new Error(tr('录到的东西已经不在了，再复刻一次吧。'));
+        job = { session, uploaded: true, ...kept };
+        jobs.set(session, job);
+      }
+      try { return await finish(job, true); } catch (e) { delete e.keep; throw e; }
+    },
+    /** 卡片上的「不要了」：删掉留着的暂存 */
+    async discard(session) {
+      await forget(session).catch(() => {});
+      await native('web-cancel', { session }).catch(() => {});
+      return true;
     },
     /** how：'save' 停止并保存录到的，'cancel' 不要了 */
     stop(how) {

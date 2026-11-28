@@ -63,7 +63,7 @@ pub async fn library_trash(app: State<'_, App>, id: i64) -> R<()> {
 
 /// 移不进去时给人看的话：系统里那个地方的叫法按系统换（macOS 废纸篓，Windows、Linux 回收站——GNOME、KDE 的中文界面都叫回收站）。
 /// Linux 上外置盘、网络盘、只读的位置常常没有回收站（规范要求在那个盘的根目录建 .Trash-<uid>，建不了就移不进去），多说一句怎么办
-fn trash_error(x: trash::Error) -> String {
+pub(crate) fn trash_error(x: trash::Error) -> String {
     if cfg!(target_os = "macos") {
         tr!("没能移到废纸篓：{err}", err = x)
     } else if cfg!(windows) {
@@ -73,7 +73,7 @@ fn trash_error(x: trash::Error) -> String {
     }
 }
 
-fn move_to_trash(p: &Path) -> Result<(), trash::Error> {
+pub(crate) fn move_to_trash(p: &Path) -> Result<(), trash::Error> {
     #[cfg(target_os = "macos")]
     {
         // 默认的 Finder 方式会弹「要控制访达」的权限请求，这里直接用 NSFileManager
@@ -95,18 +95,22 @@ pub fn site_project_dir(app: State<App>, id: i64) -> R<Option<String>> {
     Ok(app.core.site_project_dir(id).map_err(e)?.map(|p| p.display().to_string()))
 }
 
-/// 预览 AI 写的工程：经回放服务打开（/__captae/project/），用默认浏览器
+/// 复刻的整站里第一页的定格版（原网站的代码回放不了时看它）：真有这个文件才返回路径，没存成是 None（详情里就不出这个按钮）
+#[tauri::command]
+pub fn site_snapshot(app: State<App>, id: i64) -> R<Option<String>> {
+    Ok(app.core.site_snapshot(id).map_err(e)?.map(|p| p.display().to_string()))
+}
+
+/// 预览 AI 写的工程：经回放服务打开（入口地址先换访问令牌的 cookie，再跳到 /__captae/project/），用默认浏览器
 #[tauri::command]
 pub async fn site_open_project(app: State<'_, App>, id: i64) -> R<String> {
-    let start = app.core.open_site(id).await.map_err(e)?;
-    // http://127.0.0.1:<端口>/<第一页的路径> → http://127.0.0.1:<端口>
-    let base = start.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
-    let u = format!("{base}/__captae/project/");
+    let o = app.core.serve_site(id).await.map_err(e)?;
+    let u = o.url("/__captae/project/");
     tauri_plugin_opener::open_url(u.clone(), None::<&str>).map_err(e)?;
     Ok(u)
 }
 
-/// 打开复刻的整站：起回放服务（captae_core::site），用默认浏览器打开第一页，返回地址
+/// 打开复刻的整站：起回放服务（captae_core::site），用默认浏览器打开第一页（入口地址带访问令牌），返回地址
 #[tauri::command]
 pub async fn site_open(app: State<'_, App>, id: i64) -> R<String> {
     let url = app.core.open_site(id).await.map_err(e)?;

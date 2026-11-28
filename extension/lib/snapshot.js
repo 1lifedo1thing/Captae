@@ -783,10 +783,13 @@ function settle(quiet = 400, max = 2500) {
   });
 }
 
-/** 正文开头一段（素材库的简介、搜索用） */
+/** 正文开头一段（素材库的简介、搜索用）：按码点截到 n 个字，不切开代理对，去掉孤立的代理项（交给宿主、写进 JSON 的字符串都要这样） */
 export function excerpt(n = 2000) {
   const el = document.querySelector('article') || document.querySelector('main') || document.body;
-  return (el?.innerText || '').replace(/\s+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, n);
+  const text = (el?.innerText || '').replace(/\s+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().toWellFormed();
+  let out = '', k = 0;
+  for (const ch of text) { if (k++ >= n) break; out += ch; }
+  return out;
 }
 
 /**

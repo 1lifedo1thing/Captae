@@ -149,5 +149,6 @@
   "这一页是旧版录的，没有网页大纲，只能照截图写，会差一些。": "Esta página se grabó con una versión anterior y no tiene esquema; la IA solo trabaja con capturas y el resultado será menos fiel.",
   "重新复刻": "Reconstruir de nuevo",
   "经 magpie 重写成 HTML / CSS": "Reescribir en HTML / CSS con magpie",
-  "插件比 Captae {version} 旧，到扩展程序页面点「重新加载」": "La extensión es más antigua que Captae {version}. Haz clic en “Volver a cargar” en la página de extensiones"
+  "插件比 Captae {version} 旧，到扩展程序页面点「重新加载」": "La extensión es más antigua que Captae {version}. Haz clic en “Volver a cargar” en la página de extensiones",
+  "这个网站已经有 AI 复刻的工程，开始以后旧的会整个移到{trash}。": "Este sitio ya tiene un proyecto reconstruido con IA. Al empezar, el anterior se moverá entero a la {trash}."
 }

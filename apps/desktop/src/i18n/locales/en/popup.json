@@ -146,5 +146,6 @@
   "这一页是旧版录的，没有网页大纲，只能照截图写，会差一些。": "This page was recorded by an older version and has no outline, so the AI works from screenshots only and the result will be rougher.",
   "重新复刻": "Rebuild again",
   "经 magpie 重写成 HTML / CSS": "Rewrite as HTML / CSS via magpie",
-  "插件比 Captae {version} 旧，到扩展程序页面点「重新加载」": "The extension is older than Captae {version}. Click “Reload” on the Extensions page"
+  "插件比 Captae {version} 旧，到扩展程序页面点「重新加载」": "The extension is older than Captae {version}. Click “Reload” on the Extensions page",
+  "这个网站已经有 AI 复刻的工程，开始以后旧的会整个移到{trash}。": "This site already has an AI-rebuilt project. When you start, the old one is moved to the {trash} as a whole."
 }

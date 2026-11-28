@@ -368,5 +368,16 @@
   },
   "这条帖子": "This post",
   "没认出这是哪条帖子。打开这条帖子，在帖子页上再下。": "Couldn't tell which post this is. Open the post and download from the post page.",
-  "这条帖子里没找到图片。": "No images found in this post."
+  "这条帖子里没找到图片。": "No images found in this post.",
+  "打开 Captae 并放进素材库": "Open Captae and add to Library",
+  "不要了": "Discard",
+  "还没放进素材库": "Not in the Library yet",
+  "录到的 {n} 页、{files} 个文件（{size}）先留在 Captae 的暂存文件夹里，一天内都能放进素材库。": {
+    "one": "The {n} page and {files} files ({size}) you recorded are kept in Captae’s staging folder. You can add them to the Library within a day.",
+    "other": "The {n} pages and {files} files ({size}) you recorded are kept in Captae’s staging folder. You can add them to the Library within a day."
+  },
+  "Captae 在录的时候关掉了。": "Captae was closed while recording.",
+  "连不上 Captae。": "Can’t reach Captae.",
+  "Captae 很久没把它放进素材库。": "Captae took too long to add it to the Library.",
+  "录到的东西已经不在了，再复刻一次吧。": "The recording is gone. Clone the site again."
 }
