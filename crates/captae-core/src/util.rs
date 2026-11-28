@@ -86,6 +86,54 @@ pub fn reserved_name(name: &str) -> bool {
         || (stem.chars().count() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem[3..].chars().all(|c| matches!(c, '1'..='9' | '¹' | '²' | '³')))
 }
 
+/// JSON 文字里孤立的代理项转义（`\ud83d` 后面没跟低位，或者单独一个低位）换成 `�`，其余原样。
+/// JS 的 `JSON.stringify` 遇到截在 emoji 中间的字符串会写出这种转义，serde_json 读它直接报错（复刻整站的清单、插件发来的消息）。
+/// `\\ud83d`（反斜杠本身转义了）不是转义，不动
+pub fn fix_lone_surrogates(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains("\\u") && !s.contains("\\U") {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let b = s.as_bytes();
+    let hex4 = |i: usize| -> Option<u16> {
+        // b[i] 是反斜杠：后面要是 u 加 4 位十六进制
+        if i + 6 > b.len() || b[i + 1] != b'u' {
+            return None;
+        }
+        u16::from_str_radix(std::str::from_utf8(&b[i + 2..i + 6]).ok()?, 16).ok()
+    };
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    let mut i = 0;
+    let mut changed = false;
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        let Some(u) = hex4(i) else {
+            // 别的转义（\\、\"、\n……）连同后面那个字节一起跳过
+            i += 2;
+            continue;
+        };
+        match u {
+            0xD800..=0xDBFF if matches!(hex4(i + 6), Some(0xDC00..=0xDFFF)) && b.get(i + 6) == Some(&b'\\') => i += 12,
+            0xD800..=0xDFFF => {
+                out.push_str(&s[last..i]);
+                out.push_str("\\ufffd");
+                i += 6;
+                last = i;
+                changed = true;
+            }
+            _ => i += 6,
+        }
+    }
+    if !changed {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    out.push_str(&s[last..]);
+    std::borrow::Cow::Owned(out)
+}
+
 /// 同名文件已存在时加 " (2)"、" (3)"。
 pub fn unique_path(p: std::path::PathBuf) -> std::path::PathBuf {
     if !p.exists() {
@@ -128,6 +176,24 @@ mod tests {
         let long = format!("{} x", "a".repeat(119));
         assert_eq!(safe_name(&long), "a".repeat(119));
     }
+    /// 孤立的代理项转义换成 U+FFFD，成对的、反斜杠本身转义了的、别的转义不动
+    #[test]
+    fn lone_surrogates() {
+        let bad = r#"{"t":"标题\ud83d","d":"\ude00尾","ok":"\ud83d\ude00","esc":"\\ud83d","q":"\"\u4e2d"}"#;
+        assert!(serde_json::from_str::<serde_json::Value>(bad).is_err());
+        let fixed = fix_lone_surrogates(bad);
+        let v: serde_json::Value = serde_json::from_str(&fixed).unwrap();
+        assert_eq!(v["t"], "标题\u{fffd}");
+        assert_eq!(v["d"], "\u{fffd}尾");
+        assert_eq!(v["ok"], "😀");
+        assert_eq!(v["esc"], "\\ud83d");
+        assert_eq!(v["q"], "\"中");
+        // 结尾正好是半个
+        assert_eq!(fix_lone_surrogates(r#""\ud83d""#), r#""\ufffd""#);
+        // 没有要改的：原样借用
+        assert!(matches!(fix_lone_surrogates(r#"{"a":"\u00e9\n"}"#), std::borrow::Cow::Borrowed(_)));
+    }
+
     /// 相对时间跟着界面语言（docs/I18N.md 2.5）
     #[test]
     fn when_follows_language() {

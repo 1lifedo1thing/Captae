@@ -345,5 +345,7 @@
   "AI 模型没有返回内容": "The AI model returned nothing",
   "AI 模型回的不是要的格式": "The AI model's reply wasn't in the expected format",
   "还没有设置 AI 模型，在设置里填一个 OpenAI 兼容的地址（本地 Ollama 也可以）": "No AI model set up yet. Add an OpenAI-compatible address in Settings (a local Ollama works too)",
-  "还没有填 AI 模型的名字，在设置里填上（比如 deepseek-flash、qwen2.5）": "No AI model name yet. Add it in Settings (for example deepseek-flash or qwen2.5)"
+  "还没有填 AI 模型的名字，在设置里填上（比如 deepseek-flash、qwen2.5）": "No AI model name yet. Add it in Settings (for example deepseek-flash or qwen2.5)",
+  "要从 Captae 打开": "Open it from Captae",
+  "复刻的网站只给从 Captae 打开的浏览器看。在 Captae 的素材库里找到它，点「在浏览器中打开」。": "A cloned site only shows in a browser opened from Captae. Find it in the Captae Library and click “Open in browser”."
 }

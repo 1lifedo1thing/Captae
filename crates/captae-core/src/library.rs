@@ -753,7 +753,9 @@ impl Library {
     // ---- 浏览器插件：下载前查一下是不是已经下过 ----
     /// 按下载链接找素材；`page` 为真时，来源页面等于这个链接的视频也算。
     /// 原始下载优先于转换/剪辑的产物，文件已经不在的跳过。
-    /// 录直播录下来的不算（`live`）：直播频道的链接每次录的是不同的内容，不能说「下载过了」
+    /// 录直播录下来的不算（`live`）：直播频道的链接每次录的是不同的内容，不能说「下载过了」。
+    /// 存下的网页、复刻的整站（`page`、`site`）也不算：它们的来源就是网页地址，算进来插件会对这个网页上的视频说「下载过了」。
+    /// 调用方（插件查重、按网址下字幕、发给 AI）要的都是下载下来的媒体
     pub fn find_by_url(&self, url: &str, page: bool) -> Result<Option<Asset>> {
         let url = url.split('#').next().unwrap_or(url).trim();
         if url.is_empty() {
@@ -761,7 +763,7 @@ impl Library {
         }
         let db = self.db.lock().unwrap();
         let mut st = db.prepare_cached(
-            "SELECT * FROM assets WHERE (source_url = ?1 OR (?2 AND page_url = ?1 AND kind = 'video')) AND live = 0
+            "SELECT * FROM assets WHERE (source_url = ?1 OR (?2 AND page_url = ?1 AND kind = 'video')) AND live = 0 AND kind NOT IN ('page', 'site')
              ORDER BY parent_id IS NOT NULL, created_at DESC LIMIT 20",
         )?;
         let rows = st.query_map(params![url, page], |r| Self::row(&db, r))?.collect::<rusqlite::Result<Vec<_>>>()?;

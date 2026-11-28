@@ -290,15 +290,15 @@ struct WebImportBody {
     meta: crate::web::WebMeta,
 }
 
-/// 插件交来的存网页 / 复刻整站放进素材库（文件已经经宿主写进暂存文件夹，见 web.rs）
+/// 插件交来的存网页 / 复刻整站放进素材库（文件已经经宿主写进暂存文件夹，见 web.rs）。
+/// 先回话、在后台挪文件：挪完了回 `{id}`，还在挪回 `{pending: true}`，插件过一会儿再问（同一个会话问几次都行）
 async fn web_import(State(s): State<AppState>, h: HeaderMap, Json(b): Json<WebImportBody>) -> Result<Json<Value>, Response> {
     authed(&s, &h).map_err(IntoResponse::into_response)?;
-    let core = s.core.clone();
-    let id = tokio::task::spawn_blocking(move || core.import_web(&b.session, &b.kind, &b.meta))
-        .await
-        .map_err(|e| ApiError(e.into()).into_response())?
-        .map_err(|e| ApiError(e).into_response())?;
-    Ok(Json(json!({"id": id})))
+    match s.core.import_web_poll(&b.session, &b.kind, &b.meta, std::time::Duration::from_secs(3)).await {
+        Ok(crate::web::WebImport::Done(id)) => Ok(Json(json!({"id": id}))),
+        Ok(crate::web::WebImport::Pending) => Ok(Json(json!({"pending": true}))),
+        Err(e) => Err(ApiError(e).into_response()),
+    }
 }
 
 #[derive(Deserialize)]
@@ -306,11 +306,12 @@ struct WebOpenBody {
     id: i64,
 }
 
-/// 打开一个复刻的整站（插件完成卡片上的「打开」）：起回放服务，返回本机地址，插件在浏览器里开
+/// 打开一个复刻的整站（插件完成卡片上的「打开」、AI 复刻页）：起回放服务，回打开第一页的入口地址 `url`（带访问令牌，插件在浏览器里开），
+/// 另带 `base`、`token`（AI 复刻页读清单、截图时放在 x-captae-token 头里，开工程时自己拼入口地址）
 async fn web_open(State(s): State<AppState>, h: HeaderMap, Json(b): Json<WebOpenBody>) -> Result<Json<Value>, Response> {
     authed(&s, &h).map_err(IntoResponse::into_response)?;
-    let url = s.core.open_site(b.id).await.map_err(|e| ApiError(e).into_response())?;
-    Ok(Json(json!({"url": url})))
+    let o = s.core.serve_site(b.id).await.map_err(|e| ApiError(e).into_response())?;
+    Ok(Json(json!({"url": o.start_url(), "base": o.base, "token": o.token})))
 }
 
 /// 素材库里复刻的整站（插件的 AI 复刻页列出来选）
@@ -323,6 +324,9 @@ async fn web_sites(State(s): State<AppState>, h: HeaderMap) -> Result<Json<Value
 #[derive(Deserialize)]
 struct SiteProjectBody {
     id: i64,
+    /// 一次新的复刻的第一轮：已有的工程移进废纸篓
+    #[serde(default)]
+    fresh: bool,
     #[serde(default)]
     clear: bool,
     #[serde(default)]
@@ -335,7 +339,7 @@ struct SiteProjectBody {
 async fn site_project(State(s): State<AppState>, h: HeaderMap, Json(b): Json<SiteProjectBody>) -> Result<Json<Value>, Response> {
     authed(&s, &h).map_err(IntoResponse::into_response)?;
     let core = s.core.clone();
-    let n = tokio::task::spawn_blocking(move || core.write_site_project(b.id, b.clear, &b.files, &b.copies))
+    let n = tokio::task::spawn_blocking(move || core.write_site_project(b.id, b.fresh, b.clear, &b.files, &b.copies))
         .await
         .map_err(|e| ApiError(e.into()).into_response())?
         .map_err(|e| ApiError(e).into_response())?;

@@ -743,18 +743,93 @@ fn proc_info(pid: u32) -> Option<(PathBuf, u32)> {
 
 // ------------------------------------------------------------------ 帧
 
-pub fn read_msg(r: &mut impl Read) -> Result<Option<Value>> {
+/// 宿主一条消息最多收多大（插件按这个分块，见 web.rs）
+pub const MAX_MSG: usize = 8 * 1024 * 1024;
+/// 超过上限的一帧，不超过这个（Chrome 发给宿主的一条消息最多 64 MiB）时整帧读进来找消息编号回错误；再大的只读掉
+const MAX_SCAN: usize = 64 * 1024 * 1024;
+
+/// 从插件读到的一帧
+#[derive(Debug)]
+pub enum Frame {
+    Msg(Value),
+    /// 一帧完整读出来了，但用不了（JSON 解析不了、超过大小上限）：回一条错误，接着读下一条。
+    /// id 是从原文里认出来的消息编号（认不出来是 Null，插件那边那条等到超时）
+    Bad { id: Value, code: &'static str, error: String },
+}
+
+/// 读一帧。读到结尾（插件断开）是 Ok(None)；帧没读完管道就断了是 Err。
+/// 一帧完整读出来、只是内容用不了时不报错，回 `Frame::Bad`，读循环接着读下一条（原来整个宿主进程跟着退出，
+/// 插件那边所有正在进行的事一起断掉：复刻整站的清单里截在 emoji 中间的字符串就会这样）
+pub fn read_frame(r: &mut impl Read) -> Result<Option<Frame>> {
     let mut len = [0u8; 4];
     if r.read_exact(&mut len).is_err() {
         return Ok(None);
     }
     let n = u32::from_ne_bytes(len) as usize;
-    if n > 8 * 1024 * 1024 {
-        bail!("message too large");
+    if n > MAX_MSG {
+        let id = if n <= MAX_SCAN {
+            let mut buf = vec![0u8; n];
+            r.read_exact(&mut buf)?;
+            guess_id(&buf)
+        } else {
+            let got = std::io::copy(&mut r.by_ref().take(n as u64), &mut std::io::sink())?;
+            if (got as usize) < n {
+                bail!("frame truncated");
+            }
+            Value::Null
+        };
+        return Ok(Some(Frame::Bad { id, code: "MESSAGE_TOO_LARGE", error: format!("message too large ({n} bytes)") }));
     }
     let mut buf = vec![0u8; n];
     r.read_exact(&mut buf)?;
-    Ok(Some(serde_json::from_slice(&buf)?))
+    match serde_json::from_slice(&buf) {
+        Ok(v) => Ok(Some(Frame::Msg(v))),
+        Err(e) => {
+            // 孤立的代理项转义（\ud83d 后面没有低位）：换成 U+FFFD 再读一次
+            if let Ok(s) = std::str::from_utf8(&buf) {
+                if let Ok(v) = serde_json::from_str(&crate::util::fix_lone_surrogates(s)) {
+                    return Ok(Some(Frame::Msg(v)));
+                }
+            }
+            Ok(Some(Frame::Bad { id: guess_id(&buf), code: "BAD_MESSAGE", error: format!("bad message: {e}") }))
+        }
+    }
+}
+
+/// 读不了的消息里认消息编号：`"id": 数字` 只出现一种值时才算（嵌在别的字段里的 id 也长这样，认错了会把别的消息的回话顶掉）
+fn guess_id(buf: &[u8]) -> Value {
+    static RE: once_cell::sync::Lazy<regex::bytes::Regex> = once_cell::sync::Lazy::new(|| regex::bytes::Regex::new(r#""id"\s*:\s*(\d{1,15})\b"#).unwrap());
+    let ids: std::collections::BTreeSet<u64> = RE.captures_iter(buf).filter_map(|c| std::str::from_utf8(&c[1]).ok()?.parse().ok()).collect();
+    match (ids.len(), ids.first()) {
+        (1, Some(&id)) => json!(id),
+        _ => Value::Null,
+    }
+}
+
+/// 一直读到结尾或者读帧本身出错；每一帧交给 f，f 返回 false 时停
+pub fn read_frames(r: &mut impl Read, mut f: impl FnMut(Frame) -> bool) {
+    loop {
+        match read_frame(r) {
+            Ok(Some(fr)) => {
+                if !f(fr) {
+                    return;
+                }
+            }
+            Ok(None) => return,
+            Err(e) => {
+                tracing::warn!("读插件的消息出错，宿主退出：{e}");
+                return;
+            }
+        }
+    }
+}
+
+pub fn read_msg(r: &mut impl Read) -> Result<Option<Value>> {
+    match read_frame(r)? {
+        Some(Frame::Msg(v)) => Ok(Some(v)),
+        Some(Frame::Bad { error, .. }) => bail!(error),
+        None => Ok(None),
+    }
 }
 
 pub fn write_msg(w: &mut impl Write, v: &Value) -> Result<()> {
@@ -909,15 +984,19 @@ fn launch_app(app: &Path, log: &Path) -> bool {
 /// `captae native-host`：从 stdin 读插件的消息，回复写 stdout。
 pub async fn run(paths: Paths, sidecar_dir: Option<PathBuf>) -> Result<()> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let bad_tx = out_tx.clone();
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin().lock();
-        while let Ok(Some(v)) = read_msg(&mut stdin) {
-            if tx.send(v).is_err() {
-                break;
+        read_frames(&mut stdin, |f| match f {
+            Frame::Msg(v) => tx.send(v).is_ok(),
+            // 读不了的一条：回一条错误，接着读下一条
+            Frame::Bad { id, code, error } => {
+                tracing::warn!("插件发来的一条消息读不了（{code}，编号 {id}）：{error}");
+                bad_tx.send(json!({"id": id, "ok": false, "error": error, "code": code})).is_ok()
             }
-        }
+        });
     });
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let writer = tokio::task::spawn_blocking(move || -> Result<()> {
         let mut out = std::io::stdout().lock();
         while let Some(v) = out_rx.blocking_recv() {
@@ -1151,12 +1230,12 @@ impl Host {
                 let c = self.app().await.ok_or_else(not_running)?;
                 c.web_sites().await
             }
-            // AI 复刻写工程：{asset, clear, files, copies}（字段不叫 id，原因见插件 background.js 的 web-open）
+            // AI 复刻写工程：{asset, fresh, clear, files, copies}（字段不叫 id，原因见插件 background.js 的 web-open）
             "site-project" => {
                 let c = self.app().await.ok_or_else(not_running)?;
-                c.site_project(&json!({"id": m["asset"], "clear": m["clear"], "files": m["files"], "copies": m["copies"]})).await
+                c.site_project(&json!({"id": m["asset"], "fresh": m["fresh"], "clear": m["clear"], "files": m["files"], "copies": m["copies"]})).await
             }
-            // 插件那边取消了（复刻整站录到一半点了「取消」）：暂存的马上删
+            // 插件那边取消了（复刻整站录到一半点了「取消」、存网页交给 Captae 没成改存下载文件夹）：暂存的马上删，后到的块不再写
             "web-cancel" => {
                 crate::web::cancel(paths, m["session"].as_str().unwrap_or_default())?;
                 Ok(json!({}))
@@ -1166,9 +1245,10 @@ impl Host {
                 let c = self.app().await.ok_or_else(not_running)?;
                 c.web_open(m["asset"].as_i64().unwrap_or(0)).await
             }
-            // 交完了：桌面端放进素材库（桌面端没开时插件已经改存到下载文件夹，不会走到这里）
+            // 交完了：桌面端放进素材库。回 {id}（挪完了）或 {pending: true}（还在挪，插件过一会儿再问），见 web.rs。
+            // launch：Captae 没开就打开它（复刻整站收尾时 Captae 关掉了，卡片上的「打开 Captae 并放进素材库」）；存网页不带，没开时插件改存下载文件夹
             "web-import" => {
-                let c = self.app().await.ok_or_else(not_running)?;
+                let c = if m["launch"].as_bool() == Some(true) { ensure_app(paths).await } else { self.app().await }.ok_or_else(not_running)?;
                 c.web_import(&json!({"session": m["session"], "kind": m["kind"], "meta": m["meta"]})).await
             }
             _ => bail!("unknown message type {ty}"),
@@ -1227,6 +1307,38 @@ mod tests {
         assert_eq!(read_msg(&mut r).unwrap().unwrap()["type"], "hello");
         assert_eq!(read_msg(&mut r).unwrap().unwrap()["ids"][0], 3);
         assert!(read_msg(&mut r).unwrap().is_none());
+    }
+
+    /// 一帧完整读出来、只是用不了（JSON 坏了、太大）：回错误、接着读；孤立的代理项转义修好照常处理；帧没读完管道就断了才停
+    #[test]
+    fn bad_frames_do_not_stop_the_loop() {
+        let raw = |b: &[u8]| -> Vec<u8> { [(b.len() as u32).to_ne_bytes().to_vec(), b.to_vec()].concat() };
+        let mut buf = vec![];
+        write_msg(&mut buf, &json!({"id": 1, "type": "hello"})).unwrap();
+        // 超过 8 MB：读掉整帧，认出编号回错误
+        let mut big = br#"{"id":2,"type":"web-put","text":""#.to_vec();
+        big.extend(std::iter::repeat_n(b'x', MAX_MSG));
+        big.extend(br#""}"#);
+        buf.extend(raw(&big));
+        // JSON 坏了
+        buf.extend(raw(br#"{"id":3,"type":"web-put","text":"abc"#));
+        // 截在 emoji 中间的字符串（JS 的 JSON.stringify 写出来的样子）：修好照常处理
+        buf.extend(raw(br#"{"id":4,"type":"web-import","meta":{"title":"\ud83d"}}"#));
+        // 认不出编号的（两种 id）：回错误，编号是 null
+        buf.extend(raw(br#"{"id":5,"meta":{"id":6},"#));
+        write_msg(&mut buf, &json!({"id": 7, "type": "jobs"})).unwrap();
+        // 最后一帧没读完管道就断了：停
+        buf.extend(100u32.to_ne_bytes());
+        buf.extend(b"{\"id\":8");
+        let mut got = vec![];
+        read_frames(&mut std::io::Cursor::new(buf), |f| {
+            got.push(match f {
+                Frame::Msg(v) => format!("msg {} {}", v["id"], v["meta"]["title"].as_str().unwrap_or("")),
+                Frame::Bad { id, code, .. } => format!("bad {id} {code}"),
+            });
+            true
+        });
+        assert_eq!(got, ["msg 1 ", "bad 2 MESSAGE_TOO_LARGE", "bad 3 BAD_MESSAGE", "msg 4 \u{fffd}", "bad null BAD_MESSAGE", "msg 7 "]);
     }
 
     #[test]
@@ -1516,6 +1628,16 @@ mod tests {
         assert!(a.path.starts_with(&paths.documents));
         // 网页和整站一起查
         assert_eq!(core.lib.query(&crate::library::Query { kind: Some("web".into()), ..Default::default() }).unwrap().1, 1);
+        // 同一个会话再交一次（插件没收到上一次的回话）：回同一个编号，不再放一份
+        let again = host.handle("web-import", &json!({"session": session, "kind": "page", "meta": {"title": "测试网页"}})).await.unwrap();
+        assert_eq!(again["id"], r["id"]);
+        assert_eq!(core.lib.query(&crate::library::Query { kind: Some("web".into()), ..Default::default() }).unwrap().1, 1);
+        // 取消以后才到的块不再写，不把暂存文件夹建回来
+        let s2 = "6b1c2f0e-1111-2222-3333-444455556666";
+        host.handle("web-put", &json!({"session": s2, "path": "page.html", "text": "a", "append": false})).await.unwrap();
+        host.handle("web-cancel", &json!({"session": s2})).await.unwrap();
+        assert!(host.handle("web-put", &json!({"session": s2, "path": "page.html", "text": "b", "append": true})).await.is_err());
+        assert!(!crate::web::incoming(&paths).join(s2).exists());
     }
 
     #[tokio::test]
@@ -1571,6 +1693,38 @@ mod tests {
         assert_eq!(r["assetId"].as_i64(), Some(id));
         let r = check(&lib, &paths, &CheckReq { urls: vec!["https://a.com/other.mp4".into()], page_url: None }).unwrap();
         assert_eq!(r["found"], false);
+    }
+
+    /// 存下的网页、复刻的整站的来源就是网页地址：插件查重不认它们（原来对这个网页上的视频说「下载过了」）
+    #[test]
+    fn check_skips_saved_pages_and_sites() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::portable(dir.path());
+        paths.ensure().unwrap();
+        let lib = Library::memory().unwrap();
+        let page = "https://b.com/watch?v=1";
+        std::fs::create_dir_all(&paths.documents).unwrap();
+        let html = paths.documents.join("p.html");
+        std::fs::write(&html, b"<p>").unwrap();
+        let site = paths.documents.join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        for (kind, path) in [("page", html), ("site", site)] {
+            lib.add(&crate::library::NewAsset { kind: kind.into(), title: kind.into(), source_url: page.into(), page_url: page.into(), path, ..Default::default() }).unwrap();
+        }
+        // 视频链接、网页地址都查不到
+        for req in [CheckReq { urls: vec![page.into()], page_url: None }, CheckReq { urls: vec!["https://b.com/v.mp4".into()], page_url: Some(page.into()) }] {
+            assert_eq!(check(&lib, &paths, &req).unwrap()["found"], false);
+        }
+        assert!(lib.find_by_url(page, true).unwrap().is_none());
+        // 同一个网页下过的视频照样认（网页、整站比它新也一样）
+        let file = paths.movies.join("v.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        let vid = lib.add(&crate::library::NewAsset { kind: "video".into(), title: "V".into(), source_url: page.into(), page_url: page.into(), path: file, ..Default::default() }).unwrap();
+        let html2 = paths.documents.join("p2.html");
+        std::fs::write(&html2, b"<p>").unwrap();
+        lib.add(&crate::library::NewAsset { kind: "page".into(), title: "p2".into(), source_url: page.into(), page_url: page.into(), path: html2, ..Default::default() }).unwrap();
+        assert_eq!(check(&lib, &paths, &CheckReq { urls: vec![page.into()], page_url: None }).unwrap()["assetId"].as_i64(), Some(vid));
+        assert_eq!(lib.find_by_url(page, true).unwrap().map(|a| a.id), Some(vid));
     }
 }
 
