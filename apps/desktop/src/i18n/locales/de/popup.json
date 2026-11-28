@@ -145,5 +145,7 @@
   "读录下的网页": "Aufgezeichnete Seite lesen",
   "这一页是旧版录的，没有网页大纲，只能照截图写，会差一些。": "Diese Seite wurde mit einer älteren Version aufgezeichnet und hat keine Gliederung. Die KI arbeitet nur mit Screenshots, das Ergebnis wird ungenauer.",
   "重新复刻": "Erneut nachbauen",
-  "经 magpie 重写成 HTML / CSS": "Per magpie als HTML / CSS neu"
+  "经 magpie 重写成 HTML / CSS": "Per magpie als HTML / CSS neu",
+  "插件比 Captae {version} 旧，到扩展程序页面点「重新加载」": "Die Erweiterung ist älter als Captae {version}. Klicke auf der Erweiterungsseite auf „Neu laden“",
+  "打开": "Öffnen"
 }
