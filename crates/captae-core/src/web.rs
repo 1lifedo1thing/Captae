@@ -15,7 +15,7 @@
 
 use crate::library::NewAsset;
 use crate::queue::{site_label, Core};
-use crate::util::{safe_name, unique_path};
+use crate::util::{fit_name, safe_name, unique_path};
 use crate::{Event, Paths};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -463,9 +463,9 @@ impl Core {
                 if !dir.join(crate::site::MANIFEST).is_file() {
                     bail!("{} missing", crate::site::MANIFEST);
                 }
-                // 文件夹名：网页标题 + 日期
+                // 文件夹名：网页标题 + 日期。name 已经过了 safe_name，日期接在后面、只截标题（整个再过一遍 safe_name 的话，中文长标题会把日期截掉）
                 let day = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc()).date();
-                let to = unique_dir(out_dir.join(safe_name(&format!("{name} {day}"))));
+                let to = unique_dir(out_dir.join(fit_name(&name, &format!(" {day}"))));
                 move_dir(dir, &to)?;
                 let thumb = to.join("thumb.jpg");
                 (to, meta.pages.max(1).to_string(), thumb)
@@ -610,6 +610,25 @@ mod tests {
         std::fs::create_dir_all(site_dir.join("snapshots")).unwrap();
         std::fs::write(site_dir.join("snapshots/p01.html"), "<p>定格</p>").unwrap();
         assert_eq!(core.site_snapshot(id).unwrap(), Some(site_dir.join("snapshots/p01.html")));
+    }
+
+    /// 中文长标题复刻进来：标题截短，日期留着（原来「标题 + 日期」整个再过一遍 safe_name，150 字节的上限会把日期截掉）
+    #[tokio::test]
+    async fn long_title_keeps_date() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths::portable(d.path());
+        paths.ensure().unwrap();
+        let core = Core::open(crate::Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+        let s = "1f3c9a1e-aaaa-bbbb-cccc-1234567890ae";
+        let m = serde_json::json!({"version": 1, "origin": "https://ex.com", "start": "https://ex.com/", "title": "Ex",
+            "pages": [{"url": "https://ex.com/", "title": "Ex", "snapshot": "", "shot": ""}], "entries": []});
+        put(&paths, s, crate::site::MANIFEST, m.to_string().as_bytes(), false).unwrap();
+        let long = "很长的中文标题".repeat(20);
+        let meta = WebMeta { title: long.clone(), url: "https://ex.com/".into(), name: long, pages: 1, ..Default::default() };
+        let id = core.import_web(s, "site", &meta).unwrap();
+        let name = core.lib.get(id).unwrap().unwrap().path.file_name().unwrap().to_string_lossy().into_owned();
+        let day = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc()).date();
+        assert!(name.starts_with("很长的中文标题") && name.ends_with(&format!(" {day}")) && name.len() <= 255, "{name}");
     }
 
     /// 放进素材库：先回话、后台挪；同一个会话问几次都回同一个编号；挪失败了暂存留着（改回原名），补上缺的再问一次就成

@@ -360,7 +360,8 @@ async fn subs(State(s): State<AppState>, h: HeaderMap, Json(o): Json<crate::subt
         let _ = core
             .run_task_as(id, "subs", title, asset, |rep| async move {
                 rep.source(&o.url);
-                crate::subtitle::from_url(&c2, o, |p| rep.pct(p.min(0.99))).await
+                // 进度带一句「现在在做什么」（TaskStatus.note）：下载页那一行、插件卡片照着显示
+                crate::subtitle::from_url(&c2, o, |p, note| rep.progress(p.min(0.99), note, None)).await
             })
             .await;
     });

@@ -69,8 +69,9 @@ export const SubsRow = memo(function SubsRow({ task: x, layoutOn }: { task: Task
         {x.st === "run" ? (
           <div className="cp-block">
             <div className="cp-line">
-              {/* pct 是 0–100；翻译时下好原文字幕是 30 */}
-              <ShimmerText className="cp-wait">{x.pct >= 30 ? t("正在翻译字幕…") : t("正在下载字幕…")}</ShimmerText>
+              {/* 任务自己说现在在做什么（core 的 subtitle::from_url：正在下载 / 正在翻译 / 正在保存，已经按界面语言写好）；
+                  原来按进度猜（翻译时下好原文是 30），不翻译的任务快结束时也闪「正在翻译字幕…」 */}
+              <ShimmerText className="cp-wait">{x.note || t("正在下载字幕…")}</ShimmerText>
             </div>
             <div className="cp-gap">
               <ProgressBar p={0} indeterminate label={t("正在下载字幕")} />

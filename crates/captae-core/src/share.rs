@@ -37,6 +37,8 @@ pub struct ShareOpts {
     /// 不进任务记录和错误原文、不存盘。AI 助手那条路（share_video 工具）不收这两个字段（agent.rs 自己构造，留空）
     pub cookies: Vec<crate::login::Cookie>,
     pub user_agent: Option<String>,
+    /// 多视频的帖子里只发第几个（从 1 开始，yt-dlp `--playlist-items`）：插件比对过网页上的是哪一个（content.js 的 verify）时带来
+    pub playlist_item: Option<u32>,
 }
 
 /// 文字稿按约 30 秒一段，带时间戳。
@@ -132,8 +134,9 @@ pub async fn share(core: &Core, o: ShareOpts, on: impl Fn(f64, &str)) -> Result<
     let asset_id = match (o.asset_id, &o.url) {
         (Some(id), _) => id,
         (None, Some(url)) => {
-            // 已经下过的直接用
-            match core.lib.find_by_url(url, true)?.filter(|a| a.kind == "video") {
+            // 已经下过的直接用。只说了帖子里第几个视频时不这样找：同一条帖子的几个视频在素材库里记的是同一个帖子地址，找到的可能是另一个
+            let have = if o.playlist_item.is_some() { None } else { core.lib.find_by_url(url, true)?.filter(|a| a.kind == "video") };
+            match have {
                 Some(a) => a.id,
                 None => {
                     let job = core.add(AddRequest {
@@ -145,12 +148,20 @@ pub async fn share(core: &Core, o: ShareOpts, on: impl Fn(f64, &str)) -> Result<
                         // 插件带来的登录状态交给下载任务（queue 那边不写进 queue.json、任务记录）
                         cookies: o.cookies.clone(),
                         user_agent: o.user_agent.clone(),
+                        playlist_item: o.playlist_item,
                         origin: Some("share".into()),
                         ..Default::default()
                     })?;
                     // 用户中途取消「发给 AI」时，这个 future 会被丢掉，顺手把为它开的下载也停掉
                     let mut guard = JobGuard { core: core.clone(), id: job.id, armed: true };
                     let done = core.wait(job.id).await?;
+                    // 读回来是列表（多视频的帖子，没说要哪一个）：任务停在「选条目」。不留着它：guard 还没松开，返回时取消、从列表里去掉
+                    if done.choose {
+                        return Err(anyhow!(tr!(
+                            "这条帖子里有 {n} 个视频，不知道要发给 AI 的是哪一个。在网页上那个视频自己的「发给 AI」再点一次，或者先在 Captae 里选好下载，再从素材库发给 AI",
+                            n = done.entries.len()
+                        )));
+                    }
                     guard.armed = false;
                     done.asset_id.ok_or_else(|| anyhow!(done.err.unwrap_or_else(|| tr!("视频没有下载成功"))))?
                 }
@@ -304,6 +315,52 @@ mod tests {
         assert!(r.is_err());
         let log = std::fs::read_to_string(&calls).unwrap();
         assert!(log.contains("ARGS") && !log.contains("--cookies") && !log.contains("ai-secret-2"), "AI 助手那条路不收 cookies：{log}");
+    }
+    /// 多视频的帖子：插件说了第几个（比对过网页上的是哪一个）时只下那一个（yt-dlp 带 --playlist-items）；
+    /// 没说时读回来是列表，任务停在「选条目」：取消、从列表里去掉，报清楚原因。
+    /// 原来报「视频没有下载成功」，还在 Captae 里留下一条停在「选条目」的任务（发版前审查第 1 项）
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn share_multi_video_post() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let calls = dir.path().join("calls.txt");
+        let fake = dir.path().join("yt-dlp");
+        let entry = |id: &str, n: u32| format!(r#"{{"id":"{id}","title":"第{n}个","duration":3,"ext":"mp4","playlist_index":{n},"width":320,"height":240,"formats":[{{"format_id":"18","url":"https://video.example/{id}.mp4","ext":"mp4","vcodec":"avc1","acodec":"mp4a","width":320,"height":240}}]}}"#);
+        let list = format!(r#"{{"_type":"playlist","id":"100","title":"两个视频","entries":[{},{}]}}"#, entry("a1", 1), entry("a2", 2));
+        let one = format!(r#"{{"_type":"playlist","id":"100","title":"两个视频","entries":[{}]}}"#, entry("a2", 2));
+        // 假的 yt-dlp：读取（-J）不带 --playlist-items 时回两个视频的列表，带了回列表里的那一个；下载时报错（发给 AI 在下载这一步停下）
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nfor a; do case \"$a\" in --list-impersonate-targets) exit 0;; esac; done\necho \"ARGS $*\" >> '{c}'\ncase \"$*\" in\n  *-J*--playlist-items*) echo '{one}'; exit 0;;\n  *-J*) echo '{list}'; exit 0;;\nesac\necho 'ERROR: unable to download video data: HTTP Error 404: Not Found' >&2\nexit 1\n",
+                c = calls.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let paths = crate::config::Paths::portable(&dir.path().join("home"));
+        paths.ensure().unwrap();
+        let core = Core::open(crate::queue::Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+        core.patch_settings(&serde_json::json!({"ytdlpPath": fake.display().to_string(), "ffmpegPath": "/nonexistent/captae-test/ffmpeg", "proxyMode": "none"})).unwrap();
+
+        // 没说第几个：报原因，不留任务
+        let o: ShareOpts = serde_json::from_value(serde_json::json!({"url": "https://example.com/post/100"})).unwrap();
+        let e = share(&core, o, |_, _| {}).await.unwrap_err().to_string();
+        assert!(e.contains("2 个视频") && !e.contains("没有下载成功"), "{e}");
+        assert!(core.jobs().is_empty(), "停在「选条目」的任务要去掉：{:?}", core.jobs().iter().map(|j| (j.id, j.state, j.choose)).collect::<Vec<_>>());
+
+        // 说了第 2 个（插件经宿主带来的 JSON 就是这样）：只读、只下这一个
+        std::fs::write(&calls, "").unwrap();
+        let o: ShareOpts = serde_json::from_value(serde_json::json!({"url": "https://example.com/post/100", "playlist_item": 2})).unwrap();
+        assert_eq!(o.playlist_item, Some(2));
+        assert!(share(&core, o, |_, _| {}).await.is_err());
+        let log = std::fs::read_to_string(&calls).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert!(lines.len() >= 2 && lines.iter().all(|l| l.contains("--playlist-items 2")), "读取和下载都要带 --playlist-items 2：{log}");
+        let jobs = core.jobs();
+        assert_eq!(jobs.len(), 1);
+        assert!(!jobs[0].choose && jobs[0].req.playlist_item == Some(2) && jobs[0].state == crate::model::JobState::Failed, "{:?}", (jobs[0].choose, jobs[0].state));
     }
     #[test]
     fn md() {

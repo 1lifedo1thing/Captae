@@ -379,5 +379,11 @@
   "Captae 在录的时候关掉了。": "Captae was closed while recording.",
   "连不上 Captae。": "Can’t reach Captae.",
   "Captae 很久没把它放进素材库。": "Captae took too long to add it to the Library.",
-  "录到的东西已经不在了，再复刻一次吧。": "The recording is gone. Clone the site again."
+  "录到的东西已经不在了，再复刻一次吧。": "The recording is gone. Clone the site again.",
+  "没认出是哪一个视频": "Couldn't tell which video this is",
+  "这条帖子里有{n}个视频，Captae 分不出网页上的是哪一个，没有发给 AI。在 Captae 里选好要下的，下好以后从素材库发给 AI。": {
+    "one": "This post has {n} video, and Captae couldn't tell which one is on the page, so nothing was sent to AI. Choose what to download in Captae, then send it to AI from your Library once it's downloaded.",
+    "other": "This post has {n} videos, and Captae couldn't tell which one is on the page, so nothing was sent to AI. Choose what to download in Captae, then send it to AI from your Library once it's downloaded."
+  },
+  "视频还在切换，等它开始播放再点下载。": "The video is still changing. Wait until it starts playing, then download."
 }

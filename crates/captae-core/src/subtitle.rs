@@ -73,8 +73,19 @@ pub struct Track {
     pub auto: bool,
 }
 
+/// B 站的 AI 字幕：yt-dlp 的 B 站提取器照搬 B 站的语言代码 `ai-zh`、`ai-en`，放在人工字幕（`subtitles`）里
+pub fn is_ai_code(code: &str) -> bool {
+    code.len() > 3 && code[..3].eq_ignore_ascii_case("ai-")
+}
+
+/// 字幕代码的语言（不带地区、文字）：`zh-Hans` → `zh`，`en-orig` → `en`，B 站 AI 字幕 `ai-zh` → `zh`（原来取成 `ai`，排序、挑语言都错）
+pub fn lang_base(code: &str) -> String {
+    let c = if is_ai_code(code) { &code[3..] } else { code };
+    c.split(['-', '_']).next().unwrap_or(c).to_ascii_lowercase()
+}
+
 /// 从 yt-dlp `-J` 的信息里读出字幕列表。人工字幕全列；自动字幕只列原始语言
-/// （YouTube 会把自动字幕机翻成上百种语言，那些不列）。
+/// （YouTube 会把自动字幕机翻成上百种语言，那些不列）。B 站的 AI 字幕（`ai-zh`）算自动生成：同一种语言有人工的 CC 字幕时人工的在前
 pub fn tracks_from_info(v: &serde_json::Value) -> Vec<Track> {
     let skip = |k: &str| matches!(k, "live_chat" | "danmaku" | "rechat" | "comments");
     let name_of = |k: &str, e: &serde_json::Value| {
@@ -87,12 +98,17 @@ pub fn tracks_from_info(v: &serde_json::Value) -> Vec<Track> {
     let mut out: Vec<Track> = vec![];
     if let Some(m) = v.get("subtitles").and_then(serde_json::Value::as_object) {
         for (k, e) in m {
-            if !skip(k) {
-                out.push(Track { code: k.clone(), name: name_of(k, e), auto: false });
+            if skip(k) {
+                continue;
             }
+            // B 站的 AI 字幕没有名字（yt-dlp 只给代码）：名字用去掉 ai- 的代码，界面按 auto 加「自动生成」
+            let ai = is_ai_code(k);
+            let name = name_of(k, e);
+            let name = if ai && name == *k { k[3..].to_string() } else { name };
+            out.push(Track { code: k.clone(), name, auto: ai });
         }
     }
-    let base = |c: &str| c.split(['-', '_']).next().unwrap_or(c).to_ascii_lowercase();
+    let base = |c: &str| lang_base(c);
     if let Some(m) = v.get("automatic_captions").and_then(serde_json::Value::as_object) {
         let orig: Vec<&String> = m.keys().filter(|k| k.ends_with("-orig")).collect();
         let keys: Vec<&String> = if !orig.is_empty() {
@@ -252,12 +268,19 @@ pub async fn platform(core: &Core, url: &str, lang: Option<&str>, work: &Path) -
     Ok((cues, code))
 }
 
-/// 从字幕列表里挑一条：`want` 给了短代码（zh、en）就只看这门语言；没给时先看界面语言 `ui`。人工字幕排在自动字幕前面（列表本来就是这个顺序）
+/// 从字幕列表里挑一条：`want` 给了短代码（zh、en）就只看这门语言；没给时先看界面语言 `ui`。人工字幕排在自动字幕前面（列表本来就是这个顺序）。
+/// 语言按 `lang_base` 取（B 站 AI 字幕的 ai-zh 算 zh）
 pub fn pick_track<'a>(list: &'a [Track], want: Option<&str>, ui: &str) -> Option<&'a Track> {
-    let base = |c: &str| c.split(['-', '_']).next().unwrap_or(c).to_ascii_lowercase();
+    let base = |c: &str| lang_base(c);
     match want {
         Some(w) => list.iter().find(|t| base(&t.code) == base(w)),
-        None => list.iter().find(|t| !t.auto && base(&t.code) == base(ui)).or_else(|| list.iter().find(|t| !t.auto)).or_else(|| list.first()),
+        // 人工的界面语言 → 人工的别的语言 → 自动生成的界面语言（B 站有 ai-zh、ai-en 两条 AI 字幕时）→ 第一条
+        None => list
+            .iter()
+            .find(|t| !t.auto && base(&t.code) == base(ui))
+            .or_else(|| list.iter().find(|t| !t.auto))
+            .or_else(|| list.iter().find(|t| base(&t.code) == base(ui)))
+            .or_else(|| list.first()),
     }
 }
 
@@ -340,14 +363,15 @@ pub struct UrlSubs {
 
 /// 按网址下一条字幕。这个视频已经在素材库里时：SRT 放在视频文件旁边，文字写进那条素材（全文检索搜得到）；
 /// 不在时放到保存位置（设置里的保存位置，没设是「影片 › Captae」），文件名「视频标题.语言.srt」。
-/// 返回 `{path, file, lang, cues, text, assetId}`，`text` 是纯文字稿（插件「复制文字」用，最多 20 万字）
-pub async fn from_url(core: &Core, o: UrlSubs, on: impl Fn(f64)) -> Result<serde_json::Value> {
+/// 返回 `{path, file, lang, cues, text, assetId}`，`text` 是纯文字稿（插件「复制文字」用，最多 20 万字）。
+/// `on(进度, 现在在做什么)`：说明给人看，桌面端下载页那一行、插件卡片照着显示（原来界面按进度猜「下好原文是 30」，不翻译时快结束会闪「正在翻译字幕…」）
+pub async fn from_url(core: &Core, o: UrlSubs, on: impl Fn(f64, &str)) -> Result<serde_json::Value> {
     if !o.url.starts_with("http") {
         bail!(tr!("链接不完整"));
     }
     crate::tasks::sweep_scratch(&core.paths.work);
     let work = core.paths.work.join(format!("subs-url-{}", crate::util::now_ms()));
-    on(0.05);
+    on(0.05, &tr!("正在下载字幕…"));
     // YouTube 先不带登录状态，网站说要登录、要验证时再带上试一次（和下载时的规矩一样）；别的网站带着
     let auth = if o.cookies.is_empty() { None } else { Some(crate::login::extension_auth(o.cookies.clone(), o.user_agent.clone(), &core.toolbox(), crate::login::auth_dir(&core.paths)).await) };
     let yt = crate::login::is_youtube(&o.url);
@@ -361,11 +385,11 @@ pub async fn from_url(core: &Core, o: UrlSubs, on: impl Fn(f64)) -> Result<serde
     }
     let mut lang = o.code.clone();
     if o.translate {
-        on(0.3);
+        on(0.3, &tr!("正在翻译字幕…"));
         cues = translate(core, &cues, translate_target()).await?;
         lang = crate::i18n::current().code().to_string();
     }
-    on(0.95);
+    on(0.95, &tr!("正在保存字幕…"));
     let asset = core.lib.find_by_url(&o.url, true)?.filter(|a| a.kind == "video" && a.path.exists());
     let (dir, stem) = match &asset {
         Some(a) => (a.path.parent().map(Path::to_path_buf).unwrap_or_default(), a.path.file_stem().unwrap_or_default().to_string_lossy().to_string()),
@@ -378,7 +402,9 @@ pub async fn from_url(core: &Core, o: UrlSubs, on: impl Fn(f64)) -> Result<serde
     };
     tokio::fs::create_dir_all(&dir).await?;
     let (body, _) = render(&cues, "srt")?;
-    let out = crate::util::unique_path(dir.join(format!("{stem}.{}.srt", crate::util::safe_name(&lang))));
+    // 文件名「标题.语言.srt」：标题按字节截过（safe_name），视频文件的名字也可能很长，拼上后缀以后整个名字再截一次（Linux 上单个文件名最多 255 字节）
+    let lang_part = crate::util::safe_name(&lang);
+    let out = crate::util::unique_path(dir.join(crate::util::fit_name(&stem, &format!(".{}.srt", crate::util::cut_bytes(&lang_part, 32)))));
     tokio::fs::write(&out, body).await?;
     let txt = to_txt(&cues);
     if let Some(a) = &asset {
@@ -528,12 +554,12 @@ pub async fn run(core: &Core, asset_id: i64, url: &str, media: &Path, o: &SubOpt
     let (body, ext) = render(&cues, &o.format)?;
     // 语言代码来自 AI 助手的参数、识别结果：当文件名的一部分用，先清理（不许带 / \ 这类，免得写到别的目录去）
     let suffix = match &o.translate_to {
-        Some(t) => format!(".{}", crate::util::safe_name(t)),
-        None if !lang.is_empty() => format!(".{}", crate::util::safe_name(&lang)),
+        Some(t) => format!(".{}", crate::util::cut_bytes(&crate::util::safe_name(t), 32)),
+        None if !lang.is_empty() => format!(".{}", crate::util::cut_bytes(&crate::util::safe_name(&lang), 32)),
         None => String::new(),
     };
     let stem = media.file_stem().unwrap_or_default().to_string_lossy().to_string();
-    let out = crate::util::unique_path(media.with_file_name(format!("{stem}{suffix}.{ext}")));
+    let out = crate::util::unique_path(media.with_file_name(crate::util::fit_name(&stem, &format!("{suffix}.{ext}"))));
     tokio::fs::write(&out, body).await?;
     core.lib.set_transcript(asset_id, &to_txt(&cues))?;
     core.emit(crate::model::Event::Library);
@@ -583,6 +609,57 @@ mod tests {
         }
         assert!(!std::fs::read_dir(&paths.work).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("whisper-")), "转出来的音频要删掉");
     }
+    /// 插件菜单「字幕」那一条：任务自己说现在在做什么，不翻译的没有「正在翻译」（原来界面按进度猜，快结束时闪「正在翻译字幕…」，发版前审查第 8 项）；
+    /// 中文长标题拼上「.语言.srt」也存得下（原来 360 字节，Linux、macOS 上都超过单个文件名的 255 字节，第 3 项）
+    #[tokio::test]
+    async fn url_subs_say_what_they_do() {
+        use crate::tools::testkit;
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths::portable(&dir.path().join("home"));
+        paths.ensure().unwrap();
+        let out = dir.path().join("out");
+        // 假的 yt-dlp：往 -P 给的文件夹里写一条字幕
+        let yt = testkit::fake(
+            dir.path(),
+            "yt-dlp",
+            "for a; do case \"$a\" in --list-impersonate-targets) exit 0;; esac; done\nprev=\"\"; for a; do if [ \"$prev\" = \"-P\" ]; then d=\"$a\"; fi; prev=\"$a\"; done\nprintf 'WEBVTT\\n\\n00:00:01.000 --> 00:00:02.000\\nhello\\n' > \"$d/sub.en.vtt\"",
+            "if ($args -contains '--list-impersonate-targets') { exit 0 }\n$i = [Array]::IndexOf($args, '-P')\n[IO.File]::WriteAllText((Join-Path $args[$i + 1] 'sub.en.vtt'), \"WEBVTT`n`n00:00:01.000 --> 00:00:02.000`nhello`n\")",
+        );
+        let core = Core::open(crate::queue::Options { paths, sidecar_dir: None, restore: false }).await.unwrap();
+        core.patch_settings(&serde_json::json!({"ytdlpPath": yt.display().to_string(), "proxyMode": "none", "saveDir": out.display().to_string()})).unwrap();
+        let title = "中".repeat(130);
+        let run = |translate: bool| {
+            let core = core.clone();
+            let title = title.clone();
+            async move {
+                let notes = Arc::new(Mutex::new(Vec::<String>::new()));
+                let n2 = notes.clone();
+                let o = UrlSubs { url: "https://example.com/v/1".into(), code: "en".into(), title: Some(title), translate, ..Default::default() };
+                let r = from_url(&core, o, move |_, n| {
+                    let mut v = n2.lock().unwrap();
+                    if v.last().map(String::as_str) != Some(n) {
+                        v.push(n.to_string());
+                    }
+                })
+                .await;
+                let v = notes.lock().unwrap().clone();
+                (r, v)
+            }
+        };
+        let (r, notes) = run(false).await;
+        let r = r.unwrap();
+        assert_eq!(notes, vec!["正在下载字幕…", "正在保存字幕…"]);
+        let file = r["file"].as_str().unwrap().to_string();
+        assert!(file.ends_with(".en.srt") && file.len() <= 255 && file.starts_with("中中中"), "{file}：{} 字节", file.len());
+        assert!(out.join(&file).is_file());
+        // 翻译：先下、再翻、再存（假的 AI 模型把每行都译成「你好」）
+        let (url, _) = crate::llm::testkit::serve(Arc::new(|_: &serde_json::Value| (200, "1\t你好".to_string()))).await;
+        core.patch_settings(&serde_json::json!({"llmBaseUrl": url, "llmModel": "m"})).unwrap();
+        let (r, notes) = run(true).await;
+        assert_eq!(notes, vec!["正在下载字幕…", "正在翻译字幕…", "正在保存字幕…"]);
+        assert_eq!(r.unwrap()["text"], "你好");
+    }
     /// 素材库「生成字幕」没指定语言时挑哪一条：人工字幕、界面语言优先；短代码只看这门语言
     #[test]
     fn pick() {
@@ -631,6 +708,27 @@ mod tests {
         let t = tracks_from_info(&v);
         assert_eq!(t, vec![Track { code: "zh-Hans-orig".into(), name: "Chinese (Simplified)".into(), auto: true }]);
         assert!(tracks_from_info(&serde_json::json!({"title": "x"})).is_empty());
+    }
+    /// B 站的 AI 字幕：yt-dlp 给的代码是 ai-zh、ai-en（放在人工字幕里、没有名字），语言取成了「ai」：
+    /// 插件里显示成「ai（ZH）」，排序、「翻译成」、挑哪一条都错（发版前审查第 4 项）。现在去掉 ai- 再取语言，算自动生成
+    #[test]
+    fn bilibili_ai_tracks() {
+        let v = serde_json::json!({"subtitles": {"danmaku": [{"ext": "xml"}], "ai-zh": [{"ext": "srt"}], "ai-en": [{"ext": "srt"}], "zh-CN": [{"ext": "srt"}]}});
+        let t = tracks_from_info(&v);
+        // 人工的 CC 字幕在前，AI 字幕算自动生成，名字是去掉 ai- 的代码（界面再加「自动生成」），弹幕不算字幕
+        assert_eq!(t, vec![
+            Track { code: "zh-CN".into(), name: "zh-CN".into(), auto: false },
+            Track { code: "ai-en".into(), name: "en".into(), auto: true },
+            Track { code: "ai-zh".into(), name: "zh".into(), auto: true },
+        ]);
+        assert_eq!((lang_base("ai-zh"), lang_base("AI-en"), lang_base("zh-Hans"), lang_base("ai"), lang_base("en-orig")), ("zh".into(), "en".into(), "zh".into(), "ai".into(), "en".into()));
+        // 界面是中文：有人工的中文 CC 时挑它；只有 AI 字幕时挑 ai-zh（原来语言取成「ai」，挑成了第一条）
+        assert_eq!(pick_track(&t, None, "zh-CN").unwrap().code, "zh-CN");
+        let ai = tracks_from_info(&serde_json::json!({"subtitles": {"ai-en": [{}], "ai-zh": [{}]}}));
+        assert_eq!(pick_track(&ai, None, "zh-CN").unwrap().code, "ai-zh", "都是自动生成时界面语言那条优先");
+        assert_eq!(pick_track(&ai, None, "ko").unwrap().code, "ai-en", "都对不上界面语言时照列表顺序取第一条");
+        assert_eq!(pick_track(&ai, Some("zh"), "en").unwrap().code, "ai-zh");
+        assert_eq!(pick_track(&ai, Some("en"), "zh-CN").unwrap().code, "ai-en");
     }
     #[test]
     fn numbered() {

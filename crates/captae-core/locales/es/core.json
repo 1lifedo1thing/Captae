@@ -347,5 +347,12 @@
   "还没有设置 AI 模型，在设置里填一个 OpenAI 兼容的地址（本地 Ollama 也可以）": "Aún no hay ningún modelo de IA configurado. Añade una URL compatible con OpenAI en Ajustes (también sirve un Ollama local)",
   "还没有填 AI 模型的名字，在设置里填上（比如 deepseek-flash、qwen2.5）": "Aún no hay nombre de modelo de IA. Añádelo en Ajustes (por ejemplo deepseek-flash o qwen2.5)",
   "要从 Captae 打开": "Ábrelo desde Captae",
-  "复刻的网站只给从 Captae 打开的浏览器看。在 Captae 的素材库里找到它，点「在浏览器中打开」。": "Un sitio clonado solo se muestra en un navegador abierto desde Captae. Búscalo en la Biblioteca de Captae y haz clic en «Abrir en el navegador»."
+  "复刻的网站只给从 Captae 打开的浏览器看。在 Captae 的素材库里找到它，点「在浏览器中打开」。": "Un sitio clonado solo se muestra en un navegador abierto desde Captae. Búscalo en la Biblioteca de Captae y haz clic en «Abrir en el navegador».",
+  "这条帖子里有 {n} 个视频，不知道要发给 AI 的是哪一个。在网页上那个视频自己的「发给 AI」再点一次，或者先在 Captae 里选好下载，再从素材库发给 AI": {
+    "one": "Esta publicación tiene {n} vídeo y no se sabe cuál enviar a la IA. Haz clic en “Enviar a la IA” en ese vídeo de la página, o elígelo y descárgalo primero en Captae y luego envíalo a la IA desde la Biblioteca",
+    "other": "Esta publicación tiene {n} vídeos y no se sabe cuál enviar a la IA. Haz clic en “Enviar a la IA” en ese vídeo de la página, o elígelo y descárgalo primero en Captae y luego envíalo a la IA desde la Biblioteca"
+  },
+  "正在下载字幕…": "Descargando subtítulos…",
+  "正在翻译字幕…": "Traduciendo subtítulos…",
+  "正在保存字幕…": "Guardando subtítulos…"
 }

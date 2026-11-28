@@ -81,10 +81,11 @@ export function logo(size = 20) {
   return tpl.content.firstElementChild;
 }
 
-/** 进度环（16px）：p 是 0–1；busy 时是一个慢慢呼吸的点（还不知道进度） */
+/** 进度环（16px）：p 是 0–1；busy 时是一个慢慢呼吸的点（还不知道进度）。
+ *  底圈的颜色写在属性上（浮动按钮组、卡片是浅色玻璃，用它）；放进网站操作栏的按钮在 content.js 的 NB_BASE 里用 CSS 换成跟着字色（深色网页上看得见） */
 export function ring(p = 0, busy = false) {
   tpl.innerHTML = `<svg xmlns="${SVG_NS}" class="cx-ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-<circle cx="8" cy="8" r="6" fill="none" stroke="rgba(0,0,0,.12)" stroke-width="2"/>
+<circle class="bg" cx="8" cy="8" r="6" fill="none" stroke="rgba(0,0,0,.12)" stroke-width="2"/>
 <circle class="fg" cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 8 8)"/>
 <circle class="dot" cx="8" cy="8" r="2.5" fill="var(--ink-3)"/></svg>`;
   const el = tpl.content.firstElementChild;

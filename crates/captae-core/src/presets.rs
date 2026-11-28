@@ -350,7 +350,10 @@ async fn place_media(core: &Core, mc: &MediaCtx, out: PathBuf, last: bool, cur_i
     let stem = mc.orig.file_stem().unwrap_or_default().to_string_lossy().to_string();
     let ext = out.extension().unwrap_or_default().to_string_lossy().to_string();
     // 「原文件名（预设名）」：跟着界面语言（英文「原文件名 (预设名)」）
-    let name = tr!("{name}（{preset}）§预设最后一步的输出文件名：原文件名（预设名）", name = stem, preset = crate::util::safe_name(&mc.name));
+    // 原文件名可能已经快到 255 字节（中文长标题、别的软件存的文件）：两段都按字节截短，拼起来也放得下（Linux 上单个文件名最多 255 字节）
+    let preset = crate::util::safe_name(&mc.name);
+    let preset = crate::util::cut_bytes(&preset, 60).trim_end();
+    let name = tr!("{name}（{preset}）§预设最后一步的输出文件名：原文件名（预设名）", name = crate::util::cut_bytes(&stem, crate::util::NAME_BYTES), preset = preset);
     let dst = crate::util::unique_path(dir.join(format!("{name}.{ext}")));
     if tokio::fs::rename(&out, &dst).await.is_err() {
         tokio::fs::copy(&out, &dst).await?;
