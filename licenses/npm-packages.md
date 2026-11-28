@@ -9,7 +9,7 @@
 |---|---|---|---|---|---|
 | @hugeicons/core-free-icons | 4.4.0 | MIT | MIT | https://github.com/hugeicons/hugeicons | Copyright (c) 2025 Hugeicons |
 | @hugeicons/react | 1.1.10 | MIT | MIT | https://github.com/hugeicons/hugeicons | Copyright (c) 2025 Hugeicons |
-| @tauri-apps/api | 2.11.1 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | Copyright (c) 2017 - Present Tauri Apps Contributors |
+| @tauri-apps/api | 2.12.5 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | Copyright (c) 2017 - Present Tauri Apps Contributors |
 | framer-motion | 14.14.0 | MIT | MIT | https://github.com/motiondivision/motion/ | Copyright (c) 2018 Framer B.V. |
 | lenis | 1.3.17 | MIT | MIT | https://github.com/darkroomengineering/lenis | Copyright (c) 2024 darkroom.engineering |
 | motion | 14.14.0 | MIT | MIT | https://github.com/motiondivision/motion | Copyright (c) 2024 [Motion](https://motion.dev) B.V. |

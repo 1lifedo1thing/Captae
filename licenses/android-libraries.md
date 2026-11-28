@@ -155,3 +155,4 @@
 | org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm | 1.11.0 | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |
 | org.jetbrains.kotlinx:kotlinx-serialization-core-jvm | 1.7.3 | Apache-2.0 | https://github.com/Kotlin/kotlinx.serialization |
 | org.jspecify:jspecify | 1.0.0 | Apache-2.0 | https://github.com/jspecify/jspecify/ |
+| org.rustls:rustls-platform-verifier | 0.2.0 | MIT OR Apache-2.0 | https://github.com/rustls/rustls-platform-verifier |
