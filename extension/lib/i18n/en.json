@@ -344,7 +344,7 @@
     "other": "More subtitles ({n} languages)"
   },
   "翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）": "Translate to English",
-  "先下{name}，再用你在设置里填的翻译接口翻": "Downloads {name} first, then translates it with the translation service in Settings",
+  "先下{name}，再用设置里的 AI 模型翻译": "Downloads {name} first, then translates it with the AI model in Settings",
   "返回": "Back",
   "全部字幕（{n} 种）": {
     "one": "All subtitles ({n} language)",

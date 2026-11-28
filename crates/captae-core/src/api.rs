@@ -235,7 +235,7 @@ async fn probe(State(s): State<AppState>, h: HeaderMap, Json(b): Json<ProbeBody>
     let dir = crate::login::auth_dir(&s.core.paths);
     let p = crate::probe::probe_ext(&s.core.toolbox(), &s.core.http(), &b.url, &headers, cookies, b.user_agent, dir).await.map_err(|e| ApiError(e).into_response())?;
     let mut v = serde_json::to_value(p).unwrap();
-    // 插件菜单「字幕」里要不要给「翻译成…」：设置里填了翻译接口和模型才给
+    // 插件菜单「字幕」里要不要给「翻译成…」：设置里的「AI 模型」填了地址和模型才给
     let st = s.core.settings();
     if !v["subs"].is_null() && !st.llm_base_url.trim().is_empty() && !st.llm_model.trim().is_empty() {
         v["canTranslate"] = json!(true);

@@ -1539,7 +1539,7 @@
   /* ---------------- 字幕（菜单里「字幕」那一节，docs/DESIGN.md 第 8 节） ----------------
    * 读清晰度时 Captae 顺便带回字幕列表（人工字幕全列，自动字幕只列原始语言；YouTube 机翻的语言常被 429 拦，不列）。
    * 先放 3 条：界面语言、视频原语言、英文，同一种语言人工的在前；其余收进「更多字幕（N 种）」，点开在同一个菜单里换成完整列表。
-   * 设置里填了翻译接口时多一条「翻译成（界面语言）」：先下原语言的字幕再翻。界面语言已经有人工字幕时不给。 */
+   * 设置里填了「AI 模型」时多一条「翻译成（界面语言）」：先下原语言的字幕再翻。界面语言已经有人工字幕时不给。 */
   const langBase = c => String(c || '').split(/[-_]/)[0].toLowerCase();
   /* 字幕的名字按界面语言写（浏览器自带的语言名，yt-dlp 给的是英文「Chinese (China)」）；认不出的用 yt-dlp 给的名字 */
   let dn = null;
@@ -1583,7 +1583,7 @@
     const ui = langBase(lang());
     if (p.canTranslate && !list.some(t => !t.auto && langBase(t.code) === ui)) {
       const from = order.find(t => p.lang && langBase(t.code) === langBase(p.lang)) || order[0];
-      out.push({ track: from, translate: true, label: tr('翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）'), fmt: 'SRT', sub: tr('先下{name}，再用你在设置里填的翻译接口翻', { name: subName(from) }) });
+      out.push({ track: from, translate: true, label: tr('翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）'), fmt: 'SRT', sub: tr('先下{name}，再用设置里的 AI 模型翻译', { name: subName(from) }) });
     }
     return out;
   }
