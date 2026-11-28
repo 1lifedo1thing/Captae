@@ -760,7 +760,18 @@ export function createMock() {
       mcpCommand: "/Applications/Captae.app/Contents/MacOS/captae",
     }),
     set_settings: ({ patch }) => {
-      // 密钥和真的后端一样不回给界面，只留提示「…3f9a」
+      // 密钥和真的后端一样不回给界面，只留提示「…3f9a」；地址换成另一家（协议、主机、端口）时原来的密钥不跟过去（core queue.rs 的 patch_settings）
+      const origin = (u: string) => {
+        try {
+          const x = new URL(u.trim());
+          return `${x.protocol}//${x.host}`;
+        } catch {
+          return u.trim().replace(/\/+$/, "");
+        }
+      };
+      if ("llmBaseUrl" in patch && !("llmApiKey" in patch) && state.settings.llmBaseUrl.trim() && origin(String(patch.llmBaseUrl ?? "")) !== origin(state.settings.llmBaseUrl)) {
+        patch = { ...patch, llmApiKey: "" };
+      }
       if ("llmApiKey" in patch) {
         const k = String(patch.llmApiKey ?? "").trim();
         patch = { ...patch, llmKeyHint: k ? `…${k.slice(-4)}` : "" };

@@ -7,8 +7,8 @@
 //! 3. 之后新下载的（`on_added`）往固定的分类里放；转换、剪辑出来的跟着原素材。「给未分类的归类」（`file_items`）同样只往已有的分类里放。
 //! 4. 用户亲手定过分类的素材（category_by = user）AI 不再动，还会当例子带进提示词；用户建的、放着用户素材的分类重新整理时保留。
 //!
-//! 发给模型的只有标题、简介、来源、上传者、时长、用户加的标签、AI 写的封面描述，看不出内容时附上封面（设置里能关）；
-//! 文件路径（里面有用户名）、cookie 一律不发。
+//! 发给模型的只有标题、简介、来源、上传者、时长、用户加的标签、AI 写的封面描述；看不出内容时附上封面（设置里能关）、
+//! 有字幕的再附上字幕开头 300 字（整理前的说明里都写着条数，`Estimate`）。文件路径（里面有用户名）、cookie 一律不发。
 
 use crate::library::{Asset, Category, Pick};
 use crate::llm::{self, Chat, Llm, Part, Usage};
@@ -105,6 +105,8 @@ pub struct Estimate {
     pub items: u64,
     /// 其中会附上封面的
     pub covers: u64,
+    /// 其中会附上字幕开头一段的（看不出内容、有字幕的，见 `speech_of`）
+    pub speech: u64,
     /// 大约多少 token（输入加输出）
     pub tokens: u64,
     /// 已经有几个分类（有就是「重新整理」）
@@ -284,8 +286,14 @@ Rules:\n\
     let lines: String = sample(items).iter().map(|a| brief(a, caption_of(core, a.id).as_deref(), &speech_of(core, a)).to_string() + "\n").collect();
     let (v, u) = llm::chat_json(&core.http(), llm, &Chat::new(system, vec![Part::Text(lines)]).json().think(true)).await?;
     usage.add(&u);
+    // 回的 JSON 里没有 categories 数组（答非所问）：算失败。不然重新整理时只剩下面加回去的不动的分类，确认后原来 AI 建的会全删掉
+    if !v["categories"].is_array() {
+        bail!(tr!("AI 模型回的不是要的格式"));
+    }
     let mut out: Vec<PCat> = vec![];
     let mut names = HashSet::new();
+    // 提示词要的是最多 hi 类，模型多给了只要前面的 hi 个（不动的分类不算在里面，下面都会加回去）
+    let mut fresh = 0;
     for c in v["categories"].as_array().into_iter().flatten() {
         let key = c["key"].as_str().unwrap_or("").trim().to_string();
         let name: String = c["name"].as_str().unwrap_or("").trim().chars().take(24).collect();
@@ -293,15 +301,19 @@ Rules:\n\
             continue;
         }
         let id = key.strip_prefix('e').and_then(|n| n.parse::<i64>().ok()).filter(|id| cats.iter().any(|c| c.id == *id));
+        let is_fixed = id.is_some_and(|i| fixed.contains(&i));
+        if !is_fixed {
+            if fresh >= hi {
+                continue;
+            }
+            fresh += 1;
+        }
         // 不动的分类照原样（模型改了名也不算）
         let (name, desc) = match id.and_then(|id| cats.iter().find(|c| c.id == id && fixed.contains(&c.id))) {
             Some(c) => (c.name.clone(), c.desc.clone()),
             None => (name, c["desc"].as_str().unwrap_or("").trim().chars().take(120).collect()),
         };
-        out.push(PCat { key, name, desc, count: 0, samples: vec![], id, fixed: id.is_some_and(|i| fixed.contains(&i)) });
-        if out.len() >= 12 {
-            break;
-        }
+        out.push(PCat { key, name, desc, count: 0, samples: vec![], id, fixed: is_fixed });
     }
     // 模型漏掉的不动的分类加回去
     for c in cats.iter().filter(|c| fixed.contains(&c.id)) {
@@ -319,7 +331,8 @@ Rules:\n\
 
 type Assigned = HashMap<i64, (Option<String>, Vec<String>)>;
 
-/// 一批一批放进给定的分类。返回 素材 id → (key 或 None, 标签)
+/// 一批一批放进给定的分类。返回 素材 id → (key 或 None, 标签)。
+/// 只有模型答到的：答了「哪类都不合适」（key 空、置信度低）是 None；模型漏掉的不在里面，调用方不要动它们（原来的分类和标签留着）
 async fn assign(core: &Core, llm: &Llm, items: &[Asset], cats: &[(String, String, String)], usage: &mut Usage, mut on: impl FnMut(usize, usize)) -> Result<Assigned> {
     let mut system = String::from("You file items of a person's media library into categories.\nCategories:\n");
     for (k, n, d) in cats {
@@ -346,8 +359,22 @@ And a confidence from 0 to 1.\n",
     for chunk in items.chunks(ASSIGN_BATCH) {
         on(done, items.len());
         let lines: String = chunk.iter().map(|a| brief(a, caption_of(core, a.id).as_deref(), &speech_of(core, a)).to_string() + "\n").collect();
-        let (v, u) = llm::chat_json(&http, llm, &Chat::new(system.clone(), vec![Part::Text(lines)]).json()).await?;
-        usage.add(&u);
+        let chat = Chat::new(system.clone(), vec![Part::Text(lines)]).json();
+        // 回的不是 JSON、或者 JSON 里没有 items 数组（答非所问、回了一句「分不了」）：再问一次，还不对就算这次失败、什么都不写。
+        // 不能当成「这一批都没分成」：确认时会把它们原来的分类和 AI 标签清掉
+        let mut reply = None;
+        for _ in 0..2 {
+            let r = llm::chat(&http, llm, &chat).await?;
+            usage.add(&r.usage);
+            match llm::parse_json(&r.text) {
+                Ok(v) if v["items"].is_array() => {
+                    reply = Some(v);
+                    break;
+                }
+                _ => tracing::info!("归类的回复不是要的格式，再问一次"),
+            }
+        }
+        let Some(v) = reply else { bail!(tr!("AI 模型回的不是要的格式")) };
         let ids: HashSet<i64> = chunk.iter().map(|a| a.id).collect();
         for it in v["items"].as_array().into_iter().flatten() {
             let Some(id) = it["id"].as_i64().filter(|id| ids.contains(id)) else { continue };
@@ -379,10 +406,12 @@ pub fn estimate(core: &Core) -> Result<Estimate> {
     let llm = Llm::from_settings(&s);
     let items = core.lib.pick(&Pick::NotByUser)?;
     let covers = if want_covers(&s) { items.iter().filter(|a| thin(a) && a.thumb.as_ref().is_some_and(|t| t.exists()) && caption_of(core, a.id).is_none()).count() } else { 0 };
+    let speech = items.iter().filter(|a| a.has_transcript && thin(a)).count() as u64;
     let (cats, _) = core.lib.categories()?;
     let n = items.len() as u64;
-    // 实验：每条文字约 150 token 输入、46 输出；提分类时样本再发一遍；一张封面约 290 token
-    let tokens = n * 200 + (n.min(SAMPLE as u64)) * 150 + covers as u64 * 350 + 2000;
+    // 实验：每条文字约 150 token 输入、46 输出；提分类时样本再发一遍；一张封面约 290 token；
+    // 字幕开头 300 字（中文约 300 token，英文少得多）提分类、归类各发一遍
+    let tokens = n * 200 + (n.min(SAMPLE as u64)) * 150 + covers as u64 * 350 + speech * 400 + 2000;
     let user_filed = core.lib.user_filed()?.len() as u64;
     Ok(Estimate {
         has_model: llm.is_some(),
@@ -391,6 +420,7 @@ pub fn estimate(core: &Core) -> Result<Estimate> {
         vision: s.llm_vision.clone(),
         items: n,
         covers: covers as u64,
+        speech,
         tokens,
         existing: cats.len() as u64,
         user_filed,
@@ -442,12 +472,8 @@ pub async fn propose(core: &Core, rep: &Reporter) -> Result<Proposal> {
     }
     let none = items.iter().filter(|a| assigned.get(&a.id).and_then(|x| x.0.as_ref()).is_none()).count() as u64;
     let proposal = Proposal { categories: pcats, total: items.len() as u64, none, usage };
-    // 没分成的也记着（确认时放回未分类、标成 AI 整理过）
-    let mut all: Assigned = assigned;
-    for a in &items {
-        all.entry(a.id).or_insert((None, vec![]));
-    }
-    *core.categorize.pending.lock().unwrap() = Some(Pending { proposal: proposal.clone(), assign: all });
+    // 模型答了「哪类都不合适」的也记着（确认时放回未分类、标成 AI 整理过）；模型漏掉的不记，确认时不动它们
+    *core.categorize.pending.lock().unwrap() = Some(Pending { proposal: proposal.clone(), assign: assigned });
     Ok(proposal)
 }
 
@@ -458,12 +484,27 @@ pub struct Applied {
     pub none: u64,
 }
 
-/// 用户确认了（可能改过名、合并、删掉几个）：写进素材库
+/// 确认时留下来的一个分类：最后叫什么
+struct Keep<'a> {
+    key: &'a str,
+    c: &'a PCat,
+    name: String,
+    desc: String,
+    /// 用户改过名的算用户的（以后重新整理也留着）
+    renamed: bool,
+}
+
+/// 用户确认了（可能改过名、合并、删掉几个）：写进素材库。
+/// 先把留下来的各叫什么算好、查过重名，再在一个事务里写（建分类、删分类、放素材、加标签）；出错全部退回。
+/// 整理的结果写成功了才拿走：名字重了、写库出错时，用户改一下还能再点一次，不用重新花钱整理
 pub fn apply(core: &Core, edits: &[Edit]) -> Result<Applied> {
-    let Some(p) = core.categorize.pending.lock().unwrap().take() else {
+    let mut pending = core.categorize.pending.lock().unwrap();
+    let Some(p) = pending.as_ref() else {
         bail!(tr!("整理的结果已经不在了，再整理一次"));
     };
-    let edit = |k: &str| edits.iter().find(|e| e.key == k);
+    let cats = &p.proposal.categories;
+    // 不动的分类（用户建的、放着用户亲手放的素材的）不收改名、合并、删掉：界面上本来也不给改
+    let edit = |k: &str| edits.iter().find(|e| e.key == k).filter(|_| !cats.iter().any(|c| c.key == k && c.fixed));
     // 合并到哪：顺着 into 找到最后留下来的那个（防止绕圈）
     let resolve = |k: &str| -> Option<String> {
         let mut cur = k.to_string();
@@ -471,75 +512,104 @@ pub fn apply(core: &Core, edits: &[Edit]) -> Result<Applied> {
             match edit(&cur) {
                 Some(e) if e.drop => return None,
                 Some(Edit { into: Some(t), .. }) if t != &cur => cur = t.clone(),
-                _ => return p.proposal.categories.iter().any(|c| c.key == cur).then_some(cur),
+                _ => return cats.iter().any(|c| c.key == cur).then_some(cur),
             }
         }
         None
     };
-    let (old, _) = core.lib.categories()?;
-    let mut ids: HashMap<String, i64> = HashMap::new();
-    let mut order = vec![];
     // 按用户排好的顺序（edits 的顺序），没出现在 edits 里的照提议的顺序排在后面
-    let mut keys: Vec<String> = edits.iter().map(|e| e.key.clone()).filter(|k| p.proposal.categories.iter().any(|c| &c.key == k)).collect();
-    for c in &p.proposal.categories {
-        if !keys.contains(&c.key) {
-            keys.push(c.key.clone());
+    let mut keys: Vec<&str> = edits.iter().map(|e| e.key.as_str()).filter(|k| cats.iter().any(|c| c.key == *k)).collect();
+    for c in cats {
+        if !keys.contains(&c.key.as_str()) {
+            keys.push(&c.key);
         }
     }
-    for k in &keys {
-        if resolve(k).as_deref() != Some(k.as_str()) {
+    let mut keep: Vec<Keep> = vec![];
+    let mut names: HashMap<String, &str> = HashMap::new();
+    for k in keys {
+        if resolve(k).as_deref() != Some(k) || keep.iter().any(|x| x.key == k) {
             continue; // 删掉的、合并走的
         }
-        let c = p.proposal.categories.iter().find(|c| &c.key == k).unwrap();
+        let c = cats.iter().find(|c| c.key == k).unwrap();
         let e = edit(k);
         let name = e.and_then(|e| e.name.clone()).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| c.name.clone());
         let desc = e.and_then(|e| e.desc.clone()).unwrap_or_else(|| c.desc.clone());
-        // 用户改过名的算用户的（以后重新整理也留着）
+        // 两类改成了同一个名字：说清楚，不悄悄并成一类（要合并用「并进别的类」）。
+        // 大小写按 SQLite 的 lower() 比（只管 ASCII），和 add_category、update_category 查重名一样
+        if names.insert(name.to_ascii_lowercase(), k).is_some() {
+            bail!(tr!("已经有叫「{name}」的分类了", name = name));
+        }
         let renamed = name != c.name;
-        let id = match c.id {
-            Some(id) => {
-                let cur = old.iter().find(|o| o.id == id);
-                let name_change = cur.map(|o| o.name != name).unwrap_or(true);
-                core.lib.update_category(id, name_change.then_some(name.as_str()), Some(&desc), renamed.then_some("user"))?;
-                id
+        keep.push(Keep { key: k, c, name, desc, renamed });
+    }
+    let r = core.lib.write(|t| {
+        let (old, _) = t.categories()?;
+        // 按现在的素材库算：整理开始以后用户（或 AI 助手）才亲手放进素材的分类也不删，素材留在里面
+        let held = t.user_held()?;
+        // 留下来的各对应哪个已有分类（这段时间里被删掉的算新的）
+        let cur: Vec<Option<&Category>> = keep.iter().map(|x| x.c.id.and_then(|id| old.iter().find(|o| o.id == id))).collect();
+        // 新提的分类里和原来 AI 建的同名的：接着用原来那个（id 不变，侧栏、筛选里选着它的不会跳；模型漏掉的素材也还在里面）
+        let new_names: HashSet<String> = keep.iter().zip(&cur).filter(|(_, c)| c.is_none()).map(|(x, _)| x.name.to_ascii_lowercase()).collect();
+        // 先删：原来 AI 建的、这次没留下、名字也没被新的接着用的（里面的素材下面重新放）。
+        // 先删再改名：已有的分类改成一个要删掉的旧分类的名字时不算重名
+        for o in &old {
+            let kept = cur.iter().any(|c| c.is_some_and(|c| c.id == o.id));
+            if o.by == "ai" && !kept && !held.contains(&o.id) && !new_names.contains(&o.name.to_ascii_lowercase()) {
+                t.delete_category(o.id)?;
             }
-            None => core.lib.add_category(&name, &desc, if renamed { "user" } else { "ai" })?,
-        };
-        ids.insert(k.clone(), id);
-        order.push(id);
-    }
-    // 原来 AI 建的、这次没留下来的分类删掉（里面的素材下面重新放）
-    for o in &old {
-        if o.by == "ai" && !order.contains(&o.id) && !p.proposal.categories.iter().any(|c| c.fixed && c.id == Some(o.id)) {
-            core.lib.delete_category(o.id)?;
         }
-    }
-    let mut filed = 0;
-    let mut none = 0;
-    for (aid, (key, tags)) in &p.assign {
-        let cat = key.as_deref().and_then(resolve).and_then(|k| ids.get(&k).copied());
-        if cat.is_some() {
-            filed += 1;
-        } else {
-            none += 1;
+        let mut ids: HashMap<&str, i64> = HashMap::new();
+        // 先改已有的、再建新的：已有的改了名，新的才不会按它的旧名字接着用它
+        for (x, cur) in keep.iter().zip(&cur) {
+            if let Some(o) = cur {
+                // 不动的分类原样留着（名字、说明按现在库里的，不拿提议时的快照盖回去）
+                if !x.c.fixed {
+                    t.update_category(o.id, (o.name != x.name).then_some(x.name.as_str()), Some(&x.desc), x.renamed.then_some("user"))?;
+                }
+                ids.insert(x.key, o.id);
+            }
         }
-        // 这段时间里用户亲手改过的不动
-        if core.lib.get(*aid)?.is_some_and(|a| a.category_by == "user") {
-            continue;
+        for (x, cur) in keep.iter().zip(&cur) {
+            if cur.is_some() {
+                continue;
+            }
+            // 新提的；或者原来就有、这段时间里被删掉了的：建一个（同名的已经有了就用它，见 add_category）
+            let id = t.add_category(&x.name, &x.desc, if x.renamed || x.c.fixed { "user" } else { "ai" })?;
+            // 接着用的是原来 AI 建的那个：说明换成这次的。用户建的同名分类原样不动
+            if old.iter().any(|o| o.id == id && o.by == "ai") {
+                t.update_category(id, None, Some(&x.desc), x.renamed.then_some("user"))?;
+            }
+            ids.insert(x.key, id);
         }
-        core.lib.set_category(&[*aid], cat, "ai")?;
-        core.lib.set_ai_tags(*aid, tags)?;
-    }
-    // 排序：这次留下的在前，原来其余的（用户的）跟在后面
-    let (now, _) = core.lib.categories()?;
-    for c in now {
-        if !order.contains(&c.id) {
-            order.push(c.id);
+        let mut order: Vec<i64> = keep.iter().map(|x| ids[x.key]).collect();
+        let mut filed = 0;
+        let mut none = 0;
+        for (aid, (key, tags)) in &p.assign {
+            let cat = key.as_deref().and_then(resolve).and_then(|k| ids.get(k.as_str()).copied());
+            // 这段时间里用户亲手改过的、删掉了的不写（file_ai 里查）
+            if !t.file_ai(*aid, cat, tags)? {
+                continue;
+            }
+            if cat.is_some() {
+                filed += 1;
+            } else {
+                none += 1;
+            }
         }
-    }
-    core.lib.reorder_categories(&order)?;
+        // 排序：这次留下的在前，原来其余的（用户的）跟在后面
+        let (now, _) = t.categories()?;
+        for c in now {
+            if !order.contains(&c.id) {
+                order.push(c.id);
+            }
+        }
+        t.reorder_categories(&order)?;
+        Ok(Applied { categories: ids.len() as u64, filed, none })
+    })?;
+    pending.take();
+    drop(pending);
     core.emit_library();
-    Ok(Applied { categories: ids.len() as u64, filed, none })
+    Ok(r)
 }
 
 /// 不要这次整理的结果了
@@ -580,22 +650,24 @@ pub async fn file_items(core: &Core, pick: &Pick, rep: Option<&Reporter>) -> Res
         }
     })
     .await?;
-    let (mut filed, mut none) = (0, 0);
-    for a in &items {
-        // 等回复的这段时间里用户亲手改过的不动
-        if core.lib.get(a.id)?.is_some_and(|x| x.category_by == "user") {
-            continue;
+    let (filed, none) = core.lib.write(|t| {
+        let (mut filed, mut none) = (0u64, 0u64);
+        for a in &items {
+            // 模型漏掉的这一条不动：新下载的还是「没整理过」，下次启动时再归
+            let Some((key, tags)) = assigned.get(&a.id) else {
+                none += 1;
+                continue;
+            };
+            let cat = key.as_deref().and_then(|k| k.strip_prefix('c')).and_then(|n| n.parse::<i64>().ok());
+            // 等回复的这段时间里用户亲手改过的、要放进的分类被删掉了的，不写（file_ai 里查，和写在同一个事务里）
+            if t.file_ai(a.id, cat, tags)? && cat.is_some() {
+                filed += 1;
+            } else {
+                none += 1;
+            }
         }
-        let (key, tags) = assigned.get(&a.id).cloned().unwrap_or((None, vec![]));
-        let cat = key.and_then(|k| k.strip_prefix('c').and_then(|n| n.parse::<i64>().ok()));
-        if cat.is_some() {
-            filed += 1;
-        } else {
-            none += 1;
-        }
-        core.lib.set_category(&[a.id], cat, "ai")?;
-        core.lib.set_ai_tags(a.id, &tags)?;
-    }
+        Ok((filed, none))
+    })?;
     tracing::info!("归类了 {} 条（{} 条没分成），用了 {} + {} token", filed + none, none, usage.prompt, usage.completion);
     Ok((filed, none))
 }
@@ -709,7 +781,12 @@ mod tests {
         let c = add(&core, "主页 / X", "", Some(thumb.clone()));
 
         let est = estimate(&core).unwrap();
-        assert_eq!((est.has_model, est.items, est.covers, est.existing), (true, 3, 1, 0));
+        assert_eq!((est.has_model, est.items, est.covers, est.speech, est.existing), (true, 3, 1, 0, 0));
+        // 看不出内容、有字幕的会附上字幕开头一段：整理前的说明里要算上（只算看不出内容的那条）
+        core.lib.set_transcript(c, "大家好，今天介绍一个日程管理软件").unwrap();
+        core.lib.set_transcript(a, "Copilot is your AI companion").unwrap();
+        let est2 = estimate(&core).unwrap();
+        assert!(est2.speech == 1 && est2.tokens > est.tokens);
 
         let id = core.new_task_id();
         let c2 = core.clone();
@@ -800,6 +877,208 @@ mod tests {
         let names: Vec<&str> = cats.iter().map(|c| c.name.as_str()).collect();
         assert!(names.contains(&"我的收藏") && names.contains(&"科技数码") && !names.contains(&"旧的 AI 分类") && !names.contains(&"音乐演出"), "{names:?}");
         assert_eq!(names[0], "科技数码", "这次留下的排在前面");
+    }
+
+    async fn run_propose(core: &Core) -> Result<Value> {
+        let c2 = core.clone();
+        core.run_task("categorize", "t".into(), None, |rep| async move { Ok(serde_json::to_value(propose(&c2, &rep).await?)?) }).await
+    }
+
+    fn sys_of(v: &Value) -> &str {
+        v["messages"][0]["content"].as_str().unwrap_or("")
+    }
+
+    /// 两类改成同一个名字：报错、什么都不写，整理的结果还在，改好了再点一次就行（不用重新花钱整理）
+    #[tokio::test]
+    async fn apply_keeps_result_when_names_clash() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (url, _) = testkit::serve(fake_model()).await;
+        core.patch_settings(&json!({"llmBaseUrl": url, "llmModel": "fake"})).unwrap();
+        add(&core, "Meet Copilot", &"Copilot is your AI companion for work and life. ".repeat(3), None);
+        add(&core, "Music video Not The End", &"Official music video by the class of 2025, recorded live. ".repeat(2), None);
+        add(&core, "Copilot keynote", &"The keynote where Copilot came to every app on Windows and the web. ".repeat(2), None);
+        run_propose(&core).await.unwrap();
+        let same = |n: &str| Edit { key: "n1".into(), name: Some(n.into()), desc: None, into: None, drop: false };
+        let e = apply(&core, &[same("音乐演出")]).unwrap_err();
+        assert!(e.to_string().contains("音乐演出"), "{e}");
+        assert_eq!(core.lib.categories().unwrap().0.len(), 0, "出错时一个分类也没建");
+        assert!(core.lib.pick(&Pick::Never).unwrap().len() == 3, "素材一条也没动");
+        // 改个名字再点一次：整理的结果还在
+        let r = apply(&core, &[same("科技")]).unwrap();
+        assert_eq!(r.categories, 2);
+        let names: Vec<String> = core.lib.categories().unwrap().0.into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["科技", "音乐演出"]);
+    }
+
+    /// 整理开始以后，用户（或 AI 助手）才把素材亲手放进一个原来 AI 建的分类：确认时这个分类不删，素材还在里面
+    #[tokio::test]
+    async fn user_filing_during_review_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (url, _) = testkit::serve(fake_model()).await;
+        core.patch_settings(&json!({"llmBaseUrl": url, "llmModel": "fake"})).unwrap();
+        let old_ai = core.lib.add_category("旧的 AI 分类", "", "ai").unwrap();
+        let x = add(&core, "Music live", &"Live music performance by a school orchestra with soloists. ".repeat(2), None);
+        add(&core, "Copilot demo", &"A product demo of the new Copilot for work and life. ".repeat(2), None);
+        core.lib.set_category(&[x], Some(old_ai), "ai").unwrap();
+        run_propose(&core).await.unwrap();
+        // 等用户确认的这段时间里
+        core.lib.set_category(&[x], Some(old_ai), "user").unwrap();
+        apply(&core, &[]).unwrap();
+        let a = core.lib.get(x).unwrap().unwrap();
+        assert_eq!((a.category_id, a.category_by.as_str()), (Some(old_ai), "user"));
+        assert!(core.lib.categories().unwrap().0.iter().any(|c| c.id == old_ai), "放着用户素材的分类不删");
+    }
+
+    /// 等模型回复的这段时间里分类被删了：迟到的结果不写，素材还是「没整理过」，下次再归（不会挂在一个不存在的分类上）
+    #[tokio::test]
+    async fn stale_category_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (url, _) = testkit::serve(fake_model()).await;
+        core.patch_settings(&json!({"llmBaseUrl": url, "llmModel": "fake"})).unwrap();
+        add(&core, "Meet Copilot", &"Copilot is your AI companion for work and life. ".repeat(3), None);
+        add(&core, "Music video Not The End", &"Official music video by the class of 2025, recorded live. ".repeat(2), None);
+        add(&core, "Copilot keynote", &"The keynote where Copilot came to every app on Windows and the web. ".repeat(2), None);
+        run_propose(&core).await.unwrap();
+        apply(&core, &[]).unwrap();
+        let tech = core.lib.categories().unwrap().0.into_iter().find(|c| c.name == "科技数码").unwrap().id;
+        // 收到归类请求时（提示词里已经写了这个分类）把它删掉
+        let c2 = core.clone();
+        let (url, _) = testkit::serve(Arc::new(move |v: &Value| {
+            if sys_of(v).starts_with("You file items") {
+                c2.lib.delete_category(tech).unwrap();
+            }
+            (fake_model())(v)
+        }))
+        .await;
+        core.patch_settings(&json!({"llmBaseUrl": url})).unwrap();
+        let d = add(&core, "Copilot on Windows", &"The new Copilot app on Windows brings AI to your desktop and files. ".repeat(2), None);
+        let e = add(&core, "Introducing Windows 365", &"Windows 365 puts your Windows PC in the cloud for any device you use. ".repeat(2), None);
+        let (filed, _) = file_items(&core, &Pick::Ids(vec![d, e]), None).await.unwrap();
+        assert_eq!(filed, 0);
+        let get = |id| core.lib.get(id).unwrap().unwrap();
+        assert_eq!((get(d).category_id, get(d).category_by.as_str()), (None, ""), "要放进的分类没了：不写，留着下次再归");
+        assert_eq!(get(e).category_by, "ai", "答了「哪类都不合适」的照常记下");
+        assert!(core.lib.set_category(&[d], Some(tech), "user").is_err(), "放进不存在的分类：报错");
+    }
+
+    /// 模型回的 JSON 里没有 items：再问一次，还不对就失败，原来的分类和 AI 标签都不动；
+    /// 模型漏掉了某一条：那一条不动，其余照常；重新整理分出同名的类时接着用原来的（编号不变）
+    #[tokio::test]
+    async fn bad_or_partial_replies_keep_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (url, _) = testkit::serve(fake_model()).await;
+        core.patch_settings(&json!({"llmBaseUrl": url, "llmModel": "fake"})).unwrap();
+        let a = add(&core, "Meet Copilot", &"Copilot is your AI companion for work and life. ".repeat(3), None);
+        let b = add(&core, "Music video Not The End", &"Official music video by the class of 2025, recorded live. ".repeat(2), None);
+        add(&core, "Copilot keynote", &"The keynote where Copilot came to every app on Windows and the web. ".repeat(2), None);
+        run_propose(&core).await.unwrap();
+        apply(&core, &[]).unwrap();
+        let state = |id| {
+            let x = core.lib.get(id).unwrap().unwrap();
+            (x.category_id, x.ai_tags)
+        };
+        let (sa, sb) = (state(a), state(b));
+        assert!(sa.0.is_some() && !sa.1.is_empty());
+
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = calls.clone();
+        let (bad, _) = testkit::serve(Arc::new(move |v: &Value| {
+            if sys_of(v).starts_with("You file items") {
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return (200, "{\"error\": \"could not classify these items\"}".into());
+            }
+            (fake_model())(v)
+        }))
+        .await;
+        core.patch_settings(&json!({"llmBaseUrl": bad})).unwrap();
+        assert!(run_propose(&core).await.is_err());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "答非所问时再问一次");
+        assert!(apply(&core, &[]).is_err(), "失败的整理没有结果可用");
+        assert!(file_items(&core, &Pick::Ids(vec![a]), None).await.is_err());
+        assert_eq!((state(a), state(b)), (sa.clone(), sb.clone()), "原来的分类和 AI 标签都还在");
+
+        // 漏掉 a：a 不动，b 照常
+        let (partial, _) = testkit::serve(Arc::new(move |v: &Value| {
+            let (code, text) = (fake_model())(v);
+            if !sys_of(v).starts_with("You file items") {
+                return (code, text);
+            }
+            let mut r: Value = serde_json::from_str(&text).unwrap();
+            r["items"].as_array_mut().unwrap().retain(|x| x["id"] != a);
+            (code, r.to_string())
+        }))
+        .await;
+        core.patch_settings(&json!({"llmBaseUrl": partial})).unwrap();
+        core.lib.set_ai_tags(b, &["旧标签".into()]).unwrap();
+        run_propose(&core).await.unwrap();
+        apply(&core, &[]).unwrap();
+        assert_eq!(state(a), sa, "模型漏掉的不动：分类（同名的类接着用原来的）和 AI 标签都在");
+        assert_eq!(state(b), sb, "答到的照常写（换回这次的标签）");
+    }
+
+    /// 模型给的类比提示词要的多：只要前面的（素材很少时最多 3 类）
+    #[tokio::test]
+    async fn category_count_is_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (url, _) = testkit::serve(Arc::new(|v: &Value| {
+            if sys_of(v).starts_with("You organize") {
+                let cats: Vec<Value> = (1..=6).map(|i| json!({"key": format!("n{i}"), "name": format!("类{i}"), "desc": ""})).collect();
+                return (200, json!({"categories": cats}).to_string());
+            }
+            (fake_model())(v)
+        }))
+        .await;
+        core.patch_settings(&json!({"llmBaseUrl": url, "llmModel": "fake"})).unwrap();
+        for i in 0..5 {
+            add(&core, &format!("Copilot demo {i}"), &"A product demo of the new Copilot for work and life. ".repeat(2), None);
+        }
+        let p = run_propose(&core).await.unwrap();
+        let names: Vec<&str> = p["categories"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["类1", "类2", "类3"]);
+    }
+
+    /// 重新整理时提分类的回复答非所问：算失败，不能只剩用户建的分类（确认后会把原来 AI 建的全删掉）
+    #[tokio::test]
+    async fn bad_taxonomy_reply_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (url, _) = testkit::serve(Arc::new(|v: &Value| {
+            if sys_of(v).starts_with("You organize") {
+                return (200, "{\"error\": \"too few items\"}".into());
+            }
+            (fake_model())(v)
+        }))
+        .await;
+        core.patch_settings(&json!({"llmBaseUrl": url, "llmModel": "fake"})).unwrap();
+        core.lib.add_category("我的收藏", "", "user").unwrap();
+        add(&core, "Copilot demo", &"A product demo of the new Copilot for work and life. ".repeat(2), None);
+        let e = run_propose(&core).await.unwrap_err();
+        assert!(e.to_string().contains("格式"), "{e}");
+    }
+
+    /// 地址换成另一家：原来的密钥不跟过去（测试连接、自动归类不会把它发给新的地址）；同一家换路径、换模型照旧
+    #[tokio::test]
+    async fn key_does_not_follow_a_new_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let key = |c: &Core| c.settings().llm_api_key;
+        // 先填密钥、再选服务：第一次填地址不算换
+        core.patch_settings(&json!({"llmApiKey": "sk-first"})).unwrap();
+        core.patch_settings(&json!({"llmBaseUrl": "https://api.deepseek.com", "llmModel": "deepseek-flash"})).unwrap();
+        assert_eq!(key(&core), "sk-first");
+        core.patch_settings(&json!({"llmBaseUrl": "https://API.deepseek.com:443/v1/"})).unwrap();
+        core.patch_settings(&json!({"llmModel": "deepseek-pro"})).unwrap();
+        assert_eq!(key(&core), "sk-first", "同一家：协议、主机、端口都一样");
+        let s = core.patch_settings(&json!({"llmBaseUrl": "https://api.openai.com/v1", "llmModel": "gpt-5-mini"})).unwrap();
+        assert_eq!((key(&core).as_str(), s.llm_key_hint.as_str()), ("", ""), "换了一家：密钥清掉，界面上那一栏变空");
+        core.patch_settings(&json!({"llmBaseUrl": "http://localhost:11434/v1", "llmApiKey": "sk-new"})).unwrap();
+        assert_eq!(key(&core), "sk-new", "换地址时一起填了新的：用新的");
+        assert_eq!(crate::Settings::load(&core.paths.settings()).llm_api_key, "sk-new");
     }
 
     /// 没填模型：说清楚；模型回 400 看不了图：记下 llmVision = no，这次只看文字

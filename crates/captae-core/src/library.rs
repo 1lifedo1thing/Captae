@@ -7,6 +7,7 @@
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -43,9 +44,10 @@ CREATE TABLE IF NOT EXISTS tags (
   PRIMARY KEY (asset_id, tag)
   -- 后来加的列：by（user 用户加的 / ai AI 加的）
 );
--- 分类（每条素材最多属于一个）：AI 整理时提议、用户确认，或者用户自己建（categorize.rs）
+-- 分类（每条素材最多属于一个）：AI 整理时提议、用户确认，或者用户自己建（categorize.rs）。
+-- id 不重复用（AUTOINCREMENT）：等模型回复的时候分类被删、又新建了一个，迟到的结果不会放进新建的那个
 CREATE TABLE IF NOT EXISTS categories (
-  id          INTEGER PRIMARY KEY,
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
   name        TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',   -- 一句话说明，界面上显示，也写进给模型的提示词
   sort        INTEGER NOT NULL DEFAULT 0,
@@ -531,114 +533,58 @@ impl Library {
     }
 
     // ---- 分类 ----
+    // 读写都在 `Tx` 上（同一个连接）；下面这些是一次只做一件事的简写，每件事自己一个事务。
+    // 要几件事一起成、一起不成的（「用 AI 整理」确认时），用 `write`。
+
+    /// 一组改动放在一个事务里，中间出错全部退回（「用 AI 整理」确认时建分类、删分类、放素材、加标签，见 categorize.rs）。
+    /// IMMEDIATE：一开始就拿写锁，命令行、MCP 进程同时在改时，读到的和写下去的是同一个状态
+    pub fn write<T>(&self, f: impl FnOnce(&Tx<'_>) -> Result<T>) -> Result<T> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let r = f(&Tx { db: &tx })?;
+        tx.commit()?;
+        Ok(r)
+    }
 
     /// 全部分类（按排序），各带几条素材；第二个值是未分类的条数
     pub fn categories(&self) -> Result<(Vec<Category>, u64)> {
         let db = self.db.lock().unwrap();
-        let mut st = db.prepare_cached(
-            "SELECT c.id, c.name, c.description, c.sort, c.by, (SELECT count(*) FROM assets a WHERE a.category_id = c.id) FROM categories c ORDER BY c.sort, c.id",
-        )?;
-        let v = st
-            .query_map([], |r| Ok(Category { id: r.get(0)?, name: r.get(1)?, desc: r.get(2)?, sort: r.get(3)?, by: r.get(4)?, count: r.get::<_, i64>(5)? as u64 }))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let none: i64 = db.query_row("SELECT count(*) FROM assets WHERE category_id IS NULL", [], |r| r.get(0))?;
-        Ok((v, none as u64))
+        Tx { db: &db }.categories()
     }
 
     /// 建一个分类；同名的（不分大小写）已经有了就用它。返回 id
     pub fn add_category(&self, name: &str, desc: &str, by: &str) -> Result<i64> {
-        let name = name.trim();
-        anyhow::ensure!(!name.is_empty(), crate::tr!("分类名不能是空的"));
-        let db = self.db.lock().unwrap();
-        if let Some(id) = db.query_row("SELECT id FROM categories WHERE lower(name) = lower(?1)", [name], |r| r.get::<_, i64>(0)).optional()? {
-            return Ok(id);
-        }
-        let sort: i64 = db.query_row("SELECT COALESCE(max(sort), 0) + 1 FROM categories", [], |r| r.get(0))?;
-        db.execute(
-            "INSERT INTO categories(name, description, sort, by, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![name, desc.trim(), sort, by, crate::util::now_ms()],
-        )?;
-        Ok(db.last_insert_rowid())
+        self.write(|t| t.add_category(name, desc, by))
     }
 
     /// 改名、改说明（None 不改）。用户改过的分类算用户的，以后重新整理也留着
     pub fn update_category(&self, id: i64, name: Option<&str>, desc: Option<&str>, by: Option<&str>) -> Result<()> {
-        let db = self.db.lock().unwrap();
-        if let Some(n) = name.map(str::trim) {
-            anyhow::ensure!(!n.is_empty(), crate::tr!("分类名不能是空的"));
-            let clash: Option<i64> = db.query_row("SELECT id FROM categories WHERE lower(name) = lower(?1) AND id != ?2", params![n, id], |r| r.get(0)).optional()?;
-            anyhow::ensure!(clash.is_none(), crate::tr!("已经有叫「{name}」的分类了", name = n));
-            db.execute("UPDATE categories SET name = ?2 WHERE id = ?1", params![id, n])?;
-        }
-        if let Some(d) = desc {
-            db.execute("UPDATE categories SET description = ?2 WHERE id = ?1", params![id, d.trim()])?;
-        }
-        if let Some(b) = by {
-            db.execute("UPDATE categories SET by = ?2 WHERE id = ?1", params![id, b])?;
-        }
-        if name.is_some() {
-            Self::reindex_category(&db, id)?;
-        }
-        Ok(())
-    }
-
-    fn reindex_category(db: &Connection, id: i64) -> Result<()> {
-        let ids: Vec<i64> = db.prepare("SELECT id FROM assets WHERE category_id = ?1")?.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        for a in ids {
-            Self::reindex(db, a)?;
-        }
-        Ok(())
+        self.write(|t| t.update_category(id, name, desc, by))
     }
 
     /// 删掉分类，里面的素材放回未分类（谁放的照旧记着：用户亲手放的不会被自动整理拿走）
     pub fn delete_category(&self, id: i64) -> Result<()> {
-        let db = self.db.lock().unwrap();
-        let ids: Vec<i64> = db.prepare("SELECT id FROM assets WHERE category_id = ?1")?.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        db.execute("UPDATE assets SET category_id = NULL WHERE category_id = ?1", [id])?;
-        db.execute("DELETE FROM categories WHERE id = ?1", [id])?;
-        for a in ids {
-            Self::reindex(&db, a)?;
-        }
-        Ok(())
+        self.write(|t| t.delete_category(id))
     }
 
     /// 把 from 合并进 into：素材挪过去，from 删掉
     pub fn merge_category(&self, from: i64, into: i64) -> Result<()> {
-        anyhow::ensure!(from != into, "same category");
-        let db = self.db.lock().unwrap();
-        db.execute("UPDATE assets SET category_id = ?2 WHERE category_id = ?1", params![from, into])?;
-        db.execute("DELETE FROM categories WHERE id = ?1", [from])?;
-        Self::reindex_category(&db, into)?;
-        Ok(())
+        self.write(|t| t.merge_category(from, into))
     }
 
     /// 按给的顺序排（没列到的排在后面）
     pub fn reorder_categories(&self, ids: &[i64]) -> Result<()> {
-        let db = self.db.lock().unwrap();
-        for (i, id) in ids.iter().enumerate() {
-            db.execute("UPDATE categories SET sort = ?2 WHERE id = ?1", params![id, i as i64 + 1])?;
-        }
-        Ok(())
+        self.write(|t| t.reorder_categories(ids))
     }
 
-    /// 放进分类（None = 未分类）。by：user 用户亲手放的 / ai
+    /// 放进分类（None = 未分类）。by：user 用户亲手放的 / ai。分类已经不在了就报错，一条也不放
     pub fn set_category(&self, ids: &[i64], cat: Option<i64>, by: &str) -> Result<()> {
-        let db = self.db.lock().unwrap();
-        for id in ids {
-            db.execute("UPDATE assets SET category_id = ?2, category_by = ?3 WHERE id = ?1", params![id, cat, by])?;
-            Self::reindex(&db, *id)?;
-        }
-        Ok(())
+        self.write(|t| t.set_category(ids, cat, by))
     }
 
     /// 换掉这条素材上 AI 加的标签（用户加的不动；和用户的同名的不再加）
     pub fn set_ai_tags(&self, id: i64, tags: &[String]) -> Result<()> {
-        let db = self.db.lock().unwrap();
-        db.execute("DELETE FROM tags WHERE asset_id = ?1 AND by = 'ai'", [id])?;
-        for t in tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
-            db.execute("INSERT OR IGNORE INTO tags(asset_id, tag, by) VALUES (?1, ?2, 'ai')", params![id, t])?;
-        }
-        Self::reindex(&db, id)
+        self.write(|t| t.set_ai_tags(id, tags))
     }
 
     /// 清掉所有 AI 加的标签，返回清了几个
@@ -766,6 +712,144 @@ impl Library {
         )?;
         let rows = st.query_map(params![url, page], |r| Self::row(&db, r))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows.into_iter().find(|a| a.exists))
+    }
+}
+
+/// 分类的读写，在同一个连接上做。经 `Library::write` 拿到的在一个事务里
+pub struct Tx<'a> {
+    db: &'a Connection,
+}
+
+impl Tx<'_> {
+    pub fn categories(&self) -> Result<(Vec<Category>, u64)> {
+        let mut st = self.db.prepare_cached(
+            "SELECT c.id, c.name, c.description, c.sort, c.by, (SELECT count(*) FROM assets a WHERE a.category_id = c.id) FROM categories c ORDER BY c.sort, c.id",
+        )?;
+        let v = st
+            .query_map([], |r| Ok(Category { id: r.get(0)?, name: r.get(1)?, desc: r.get(2)?, sort: r.get(3)?, by: r.get(4)?, count: r.get::<_, i64>(5)? as u64 }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let none: i64 = self.db.query_row("SELECT count(*) FROM assets WHERE category_id IS NULL", [], |r| r.get(0))?;
+        Ok((v, none as u64))
+    }
+
+    pub fn category_exists(&self, id: i64) -> Result<bool> {
+        Ok(self.db.prepare_cached("SELECT 1 FROM categories WHERE id = ?1")?.exists([id])?)
+    }
+
+    /// 放着用户亲手放的素材的分类
+    pub fn user_held(&self) -> Result<HashSet<i64>> {
+        let mut st = self.db.prepare_cached("SELECT DISTINCT category_id FROM assets WHERE category_by = 'user' AND category_id IS NOT NULL")?;
+        let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<HashSet<i64>>>()?;
+        Ok(v)
+    }
+
+    pub fn add_category(&self, name: &str, desc: &str, by: &str) -> Result<i64> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), crate::tr!("分类名不能是空的"));
+        if let Some(id) = self.db.query_row("SELECT id FROM categories WHERE lower(name) = lower(?1)", [name], |r| r.get::<_, i64>(0)).optional()? {
+            return Ok(id);
+        }
+        let sort: i64 = self.db.query_row("SELECT COALESCE(max(sort), 0) + 1 FROM categories", [], |r| r.get(0))?;
+        self.db.execute(
+            "INSERT INTO categories(name, description, sort, by, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![name, desc.trim(), sort, by, crate::util::now_ms()],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    pub fn update_category(&self, id: i64, name: Option<&str>, desc: Option<&str>, by: Option<&str>) -> Result<()> {
+        if let Some(n) = name.map(str::trim) {
+            anyhow::ensure!(!n.is_empty(), crate::tr!("分类名不能是空的"));
+            let clash: Option<i64> = self.db.query_row("SELECT id FROM categories WHERE lower(name) = lower(?1) AND id != ?2", params![n, id], |r| r.get(0)).optional()?;
+            anyhow::ensure!(clash.is_none(), crate::tr!("已经有叫「{name}」的分类了", name = n));
+            self.db.execute("UPDATE categories SET name = ?2 WHERE id = ?1", params![id, n])?;
+        }
+        if let Some(d) = desc {
+            self.db.execute("UPDATE categories SET description = ?2 WHERE id = ?1", params![id, d.trim()])?;
+        }
+        if let Some(b) = by {
+            self.db.execute("UPDATE categories SET by = ?2 WHERE id = ?1", params![id, b])?;
+        }
+        if name.is_some() {
+            self.reindex_category(id)?;
+        }
+        Ok(())
+    }
+
+    fn reindex_category(&self, id: i64) -> Result<()> {
+        let ids: Vec<i64> = self.db.prepare("SELECT id FROM assets WHERE category_id = ?1")?.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        for a in ids {
+            Library::reindex(self.db, a)?;
+        }
+        Ok(())
+    }
+
+    pub fn delete_category(&self, id: i64) -> Result<()> {
+        let ids: Vec<i64> = self.db.prepare("SELECT id FROM assets WHERE category_id = ?1")?.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        self.db.execute("UPDATE assets SET category_id = NULL WHERE category_id = ?1", [id])?;
+        self.db.execute("DELETE FROM categories WHERE id = ?1", [id])?;
+        for a in ids {
+            Library::reindex(self.db, a)?;
+        }
+        Ok(())
+    }
+
+    pub fn merge_category(&self, from: i64, into: i64) -> Result<()> {
+        anyhow::ensure!(from != into, "same category");
+        // 要并进去的那个已经被删了：不挪，免得素材挂在一个不存在的分类上（哪个分类、未分类里都看不到）
+        anyhow::ensure!(self.category_exists(into)?, crate::tr!("这个分类已经不在了"));
+        self.db.execute("UPDATE assets SET category_id = ?2 WHERE category_id = ?1", params![from, into])?;
+        self.db.execute("DELETE FROM categories WHERE id = ?1", [from])?;
+        self.reindex_category(into)
+    }
+
+    pub fn reorder_categories(&self, ids: &[i64]) -> Result<()> {
+        for (i, id) in ids.iter().enumerate() {
+            self.db.execute("UPDATE categories SET sort = ?2 WHERE id = ?1", params![id, i as i64 + 1])?;
+        }
+        Ok(())
+    }
+
+    pub fn set_category(&self, ids: &[i64], cat: Option<i64>, by: &str) -> Result<()> {
+        if let Some(c) = cat {
+            anyhow::ensure!(self.category_exists(c)?, crate::tr!("这个分类已经不在了"));
+        }
+        for id in ids {
+            self.db.execute("UPDATE assets SET category_id = ?2, category_by = ?3 WHERE id = ?1", params![id, cat, by])?;
+            Library::reindex(self.db, *id)?;
+        }
+        Ok(())
+    }
+
+    fn replace_ai_tags(&self, id: i64, tags: &[String]) -> Result<()> {
+        self.db.execute("DELETE FROM tags WHERE asset_id = ?1 AND by = 'ai'", [id])?;
+        for t in tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+            self.db.execute("INSERT OR IGNORE INTO tags(asset_id, tag, by) VALUES (?1, ?2, 'ai')", params![id, t])?;
+        }
+        Ok(())
+    }
+
+    pub fn set_ai_tags(&self, id: i64, tags: &[String]) -> Result<()> {
+        self.replace_ai_tags(id, tags)?;
+        Library::reindex(self.db, id)
+    }
+
+    /// AI 归类的结果写进去：分类和 AI 标签一起换。返回写了没有。
+    /// 素材删了、等回复的这段时间里用户亲手放过了（user）、要放进的分类已经不在了，都不写（留着下次再归）
+    pub fn file_ai(&self, id: i64, cat: Option<i64>, tags: &[String]) -> Result<bool> {
+        let by: Option<String> = self.db.query_row("SELECT category_by FROM assets WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+        if by.as_deref().is_none_or(|b| b == "user") {
+            return Ok(false);
+        }
+        if let Some(c) = cat {
+            if !self.category_exists(c)? {
+                return Ok(false);
+            }
+        }
+        self.db.execute("UPDATE assets SET category_id = ?2, category_by = 'ai' WHERE id = ?1", params![id, cat])?;
+        self.replace_ai_tags(id, tags)?;
+        Library::reindex(self.db, id)?;
+        Ok(true)
     }
 }
 
@@ -932,6 +1016,43 @@ mod tests {
         // AI 看封面写的描述也能搜到
         l.cache_set_indexed(a, "ai_caption", "日程管理软件的界面演示").unwrap();
         assert_eq!(l.query(&Query { q: Some("日程管理".into()), ..Default::default() }).unwrap().0[0].id, a);
+    }
+
+    /// 分类的编号不重复用；放进、并进已经不在的分类报错，不留下挂空的素材；
+    /// AI 归类的结果不盖用户亲手放的；`write` 里中途出错全部退回
+    #[test]
+    fn categories_stay_consistent() {
+        let l = lib();
+        let all = l.query(&Query::default()).unwrap().0;
+        let (a, b) = (all[0].id, all[1].id);
+        let x = l.add_category("甲", "", "ai").unwrap();
+        let y = l.add_category("乙", "", "ai").unwrap();
+        l.delete_category(y).unwrap();
+        let z = l.add_category("丙", "", "ai").unwrap();
+        assert!(z > y, "删掉最大编号的分类以后，新建的不用它的编号");
+        assert!(l.set_category(&[a], Some(y), "user").is_err());
+        assert!(l.merge_category(x, y).is_err());
+        assert_eq!(l.get(a).unwrap().unwrap().category_id, None);
+        assert_eq!(l.categories().unwrap().0.iter().find(|c| c.id == x).unwrap().count, 0);
+        // file_ai：用户亲手放的不动、分类不在的不动，其余写分类和 AI 标签
+        l.set_category(&[b], Some(z), "user").unwrap();
+        let tags = vec!["标签".to_string()];
+        assert!(!l.write(|t| t.file_ai(b, Some(x), &tags)).unwrap());
+        assert!(!l.write(|t| t.file_ai(a, Some(y), &tags)).unwrap());
+        assert!(l.write(|t| t.file_ai(a, Some(x), &tags)).unwrap());
+        let got = l.get(a).unwrap().unwrap();
+        assert_eq!((got.category_id, got.category_by.as_str(), got.ai_tags), (Some(x), "ai", tags));
+        assert_eq!(l.get(b).unwrap().unwrap().category_id, Some(z));
+        // 中途出错：前面做的也退回
+        let r: Result<()> = l.write(|t| {
+            t.add_category("丁", "", "ai")?;
+            t.delete_category(x)?;
+            anyhow::bail!("中途出错")
+        });
+        assert!(r.is_err());
+        let names: Vec<String> = l.categories().unwrap().0.into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["甲", "丙"]);
+        assert_eq!(l.get(a).unwrap().unwrap().category_id, Some(x));
     }
 
     /// AI 加的标签单独记着：换、清都只动 AI 的；用户再加一次同名的就算用户的

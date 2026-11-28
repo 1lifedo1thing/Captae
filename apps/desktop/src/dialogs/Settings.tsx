@@ -696,6 +696,16 @@ const LLM_PRESETS: { id: string; name: string; url: string; model: string; place
   { id: "lmstudio", name: "LM Studio", url: "http://localhost:1234/v1", model: "", placeholder: "google/gemma-4-e4b", local: true },
 ];
 const presetOf = (url: string) => LLM_PRESETS.find((p) => url.trim().replace(/\/+$/, "") === p.url) ?? null;
+/** 不加密的 http、又不是这台电脑：密钥和发过去的内容在网络上是明文。照样能用（局域网里的 Ollama 常这样），给一句提示 */
+const plainRemote = (url: string) => {
+  try {
+    const u = new URL(url.trim());
+    const h = u.hostname.replace(/^\[|\]$/g, "");
+    return u.protocol === "http:" && !(h === "localhost" || h.endsWith(".localhost") || /^127\./.test(h) || h === "::1");
+  } catch {
+    return false;
+  }
+};
 
 type LlmTest = { st: "idle" | "run" } | { st: "ok"; ms: number; vision: boolean } | { st: "err"; msg: string };
 
@@ -704,6 +714,7 @@ function AiModel({ s, open }: { s: Settings; open: boolean }) {
   const [test, setTest] = useState<LlmTest>({ st: "idle" });
   const preset = presetOf(s.llmBaseUrl);
   const set = !!(s.llmBaseUrl && s.llmModel);
+  const plain = plainRemote(s.llmBaseUrl);
   // 从「用 AI 整理」跳过来：滚到这一组、把填写的地方打开
   useEffect(() => {
     if (!open || takeSettingsAt() !== "ai") return;
@@ -756,14 +767,16 @@ function AiModel({ s, open }: { s: Settings; open: boolean }) {
             <Button variant="secondary" size="sm" className="cp-pill" disabled={!set || test.st === "run"} onClick={runTest}>
               {test.st === "run" ? t("正在测试") : t("测试连接")}
             </Button>
-            <span className="cp-set-test-r" data-tone={test.st === "err" ? "err" : undefined} aria-live="polite">
+            <span className="cp-set-test-r" data-tone={test.st === "err" ? "err" : test.st === "idle" && plain ? "warn" : undefined} aria-live="polite">
               {test.st === "ok"
                 ? test.vision
                   ? t("连上了 · {s} 秒 · 能看图", { s: (test.ms / 1000).toFixed(1) })
                   : t("连上了 · {s} 秒 · 不能看图，整理时只看文字", { s: (test.ms / 1000).toFixed(1) })
                 : test.st === "err"
                   ? test.msg
-                  : t("密钥只存在这台电脑上，只发给上面这个地址")}
+                  : plain
+                    ? t("这个地址不加密（http），密钥和发过去的内容在网络上别人看得到")
+                    : t("密钥只存在这台电脑上，只发给上面这个地址")}
             </span>
           </div>
         </div>

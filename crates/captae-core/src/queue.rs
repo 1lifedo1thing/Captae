@@ -226,9 +226,14 @@ impl Core {
             }
         }
         let mut s: Settings = serde_json::from_value(cur)?;
-        // 密钥不在序列化出来的设置里（config.rs）：这次没改它就沿用原来的
+        // 密钥不在序列化出来的设置里（config.rs）：这次没改它就沿用原来的。
+        // 但地址换成了另一家（协议、主机、端口有一样不同，比如从 DeepSeek 的预设换成 OpenAI 的）就不沿用：
+        // 原来的密钥是给原来那家的，不能在测试连接、自动归类时发给新的地址。界面上密钥那一栏随之变空，填新的
         if patch.get("llmApiKey").is_none() {
-            s.llm_api_key = old.llm_api_key;
+            let moved = !old.llm_base_url.trim().is_empty() && crate::llm::origin(&s.llm_base_url) != crate::llm::origin(&old.llm_base_url);
+            if !moved {
+                s.llm_api_key = old.llm_api_key;
+            }
         }
         // 换了地址或模型：原来测出的「能不能看图」不算数了
         if (patch.get("llmBaseUrl").is_some() || patch.get("llmModel").is_some()) && patch.get("llmVision").is_none() && (s.llm_base_url != old.llm_base_url || s.llm_model != old.llm_model) {
@@ -461,9 +466,15 @@ impl Core {
             }
             JobAction::Cancel | JobAction::Remove => {
                 self.stop(id);
-                let j = self.jobs.lock().unwrap().remove(&id);
+                let mut jobs = self.jobs.lock().unwrap();
+                let j = jobs.remove(&id);
+                // 列表里还有同一个链接的任务（比如失败卡片上点「从现在开始录」刚加的那个）：中间目录按链接算，可能是它的
+                let shared = j.as_ref().is_some_and(|j| jobs.values().any(|o| o.url == j.url));
+                drop(jobs);
                 if let Some(j) = j {
-                    if a == JobAction::Cancel {
+                    // 取消：删掉下到一半的。移除没下完的（失败的）也删：任务没了，直链下在保存位置的半个文件、
+                    // 中间目录以后没有谁会接着用。下完的只是从列表里拿掉，不碰
+                    if a == JobAction::Cancel || (j.state != JobState::Done && !shared) {
                         self.cleanup_partial(&j);
                     }
                 }
@@ -2085,6 +2096,45 @@ mod tests {
         let tmp = Core::open(Options { paths: p2.clone(), sidecar_dir: None, restore: false }).await.unwrap();
         tmp.add(AddRequest { url: "https://example.invalid/c.mp4".into(), ..Default::default() }).unwrap();
         assert_eq!(std::fs::read(p2.data.join("queue.json")).unwrap(), b"[]");
+    }
+
+    /// 移除失败的任务：直链下在保存位置的半个文件、yt-dlp 的中间目录一起删（以前只有取消才删，失败的移除以后一直留着）；
+    /// 列表里还有同一个链接的任务时不删（中间目录按链接算，可能是它的）；下完的只是从列表里拿掉
+    #[tokio::test]
+    async fn remove_failed_cleans_partial() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::portable(dir.path());
+        p.ensure().unwrap();
+        std::fs::write(p.settings(), br#"{"autoUpdate": false, "ytdlpPath": "/nonexistent/captae-test/yt-dlp", "aria2Path": "/nonexistent/captae-test/aria2c"}"#).unwrap();
+        std::fs::create_dir_all(&p.movies).unwrap();
+        let half = p.movies.join("half.mp4");
+        std::fs::write(&half, b"partial").unwrap();
+        std::fs::write(p.movies.join("half.mp4.aria2"), b"ctl").unwrap();
+        let page = "https://example.invalid/watch/9";
+        let ytmp = crate::engine::ytdlp::temp_dir(&p.movies, page, None);
+        std::fs::create_dir_all(&ytmp).unwrap();
+        std::fs::write(ytmp.join("x.mp4.part"), b"partial").unwrap();
+        let done = p.movies.join("done.mp4");
+        std::fs::write(&done, b"in library").unwrap();
+        let fail = serde_json::json!({"code": "blocked", "message": "x", "raw": "", "action": "retry", "next": ""});
+        let saved = serde_json::json!([
+            {"req": {"url": "https://example.invalid/half.mp4"}, "title": "直链失败", "job": {"state": "failed", "phase": "dl", "path": half, "log": [], "fail": fail}},
+            {"req": {"url": page}, "title": "网页失败", "job": {"state": "failed", "phase": "dl", "log": [], "fail": fail}},
+            {"req": {"url": page}, "title": "同一个网页暂停着", "job": {"state": "pause", "phase": "dl", "log": []}},
+            {"req": {"url": "https://example.invalid/done.mp4"}, "title": "下完了", "job": {"state": "done", "phase": "done", "path": done, "assetId": 1, "log": []}}
+        ]);
+        std::fs::write(p.data.join("queue.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
+        let core = Core::open(Options { paths: p.clone(), sidecar_dir: None, restore: true }).await.unwrap();
+        let by = |t: &str| core.jobs().into_iter().find(|j| j.title == t).unwrap();
+        assert_eq!(by("直链失败").state, JobState::Failed);
+        core.act(by("直链失败").id, JobAction::Remove).unwrap();
+        assert!(!half.exists() && !p.movies.join("half.mp4.aria2").exists(), "失败的直链移除以后，半个文件要删掉");
+        core.act(by("网页失败").id, JobAction::Remove).unwrap();
+        assert!(ytmp.exists(), "同一个链接还有任务：中间目录可能是它的，不删");
+        core.act(by("下完了").id, JobAction::Remove).unwrap();
+        assert!(done.exists(), "下完的只从列表里拿掉");
+        core.act(by("同一个网页暂停着").id, JobAction::Remove).unwrap();
+        assert!(!ytmp.exists() && !p.movies.join(".captae-tmp").exists(), "这个链接没有别的任务了：中间目录删掉");
     }
 
     // ------------------------------------------------------------------ 录直播「停止并保存」（集成和收尾）

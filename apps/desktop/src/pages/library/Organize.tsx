@@ -255,6 +255,7 @@ function Intro({ est }: { est: Estimate | null }) {
           <dd>
             {t("{n}项素材的标题、简介和来源", { n: est.items })}
             {est.covers > 0 && <small>{t("其中{n}项光看文字看不出内容，会附上封面", { n: est.covers })}</small>}
+            {est.speech > 0 && <small>{t("其中{n}项光看文字看不出内容，会附上字幕的开头一段（最多 300 字）", { n: est.speech })}</small>}
           </dd>
           <dt>{t("用量§整理前的说明：大约多少 token")}</dt>
           <dd>

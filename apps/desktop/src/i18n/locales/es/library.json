@@ -395,6 +395,10 @@
     "one": "{n} de ellos dice muy poco en el texto, así que se incluye su miniatura",
     "other": "{n} de ellos dicen muy poco en el texto, así que se incluyen sus miniaturas"
   },
+  "其中{n}项光看文字看不出内容，会附上字幕的开头一段（最多 300 字）": {
+    "one": "{n} de ellos dice muy poco en el texto, así que se incluye el comienzo de sus subtítulos (hasta 300 caracteres)",
+    "other": "{n} de ellos dicen muy poco en el texto, así que se incluye el comienzo de sus subtítulos (hasta 300 caracteres)"
+  },
   "用量§整理前的说明：大约多少 token": "Uso",
   "大约 {n} token": "Unos {n} tokens",
   "按你的模型服务的价格算，费用记在你自己的账户上": "Se cobra en tu propia cuenta según los precios de tu servicio de modelos",
