@@ -45,6 +45,10 @@ pub struct Quality {
 pub struct ProbeInfo {
     /// page / hls / file
     pub kind: String,
+    /// 网站上这个视频的编号（yt-dlp 的 `id`，X 是媒体编号、YouTube 是视频编号）。
+    /// 插件拿它和网页上取到的编号比，确认要下的就是这条帖子里的这个视频（对不上就不下）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub title: Option<String>,
     pub duration: Option<f64>,
     pub thumbnail: Option<String>,
@@ -68,6 +72,12 @@ pub struct ProbeInfo {
     /// 直播（`record_live` 时才会读到）
     #[serde(rename = "isLive", skip_serializing_if = "std::ops::Not::not")]
     pub is_live: bool,
+    /// 网站上能下载的字幕（人工字幕全列，自动字幕只列原始语言，见 `subtitle::tracks_from_info`）。插件菜单的「字幕」那一节用
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subs: Vec<crate::subtitle::Track>,
+    /// 视频的语言（yt-dlp 的 `language`），插件排字幕顺序用（原语言的字幕排在前面）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 type Cache = Mutex<HashMap<String, (Instant, ProbeInfo)>>;
@@ -144,7 +154,7 @@ async fn ytdlp(tools: &Toolbox, http: &reqwest::Client, url: &str, headers: &BTr
     let r = ProbeReq { url, headers, item: None, record_live: false, note: &note, auth: (!auth.is_empty()).then_some(auth), extra: vec![] };
     Ok(match probe_url(tools, http, &r).await? {
         Probed::Video { raw, playlist, .. } => ProbeInfo { playlist, ..from_ytdlp(&raw) },
-        Probed::List { title, entries } => ProbeInfo { kind: "page".into(), title, thumbnail: entries.iter().find_map(|e| e.thumb.clone()), choose: true, entries, ..Default::default() },
+        Probed::List { title, entries, id } => ProbeInfo { kind: "page".into(), id, title, thumbnail: entries.iter().find_map(|e| e.thumb.clone()), choose: true, entries, ..Default::default() },
     })
 }
 
@@ -196,6 +206,7 @@ pub fn from_ytdlp(v: &Value) -> ProbeInfo {
     }
     ProbeInfo {
         kind: "page".into(),
+        id: s("id"),
         title: s("title"),
         duration: dur,
         thumbnail: s("thumbnail"),
@@ -206,6 +217,8 @@ pub fn from_ytdlp(v: &Value) -> ProbeInfo {
         audio: audio_bytes,
         size: None,
         is_live: v.get("live_status").and_then(Value::as_str) == Some("is_live"),
+        subs: crate::subtitle::tracks_from_info(v),
+        lang: s("language"),
         ..Default::default()
     }
 }
@@ -291,6 +304,31 @@ mod tests {
         // 1080p：最高码率的那一路 + 最好的声音；720p 没有大小就按码率 × 时长
         assert_eq!(labels, vec![("1080p", Some(51_600_000)), ("720p", Some(25_000_000)), ("360p", Some(7_500_000))]);
         assert_eq!(p.audio, Some(1_600_000));
+        // 没有 id、字幕、语言的结果不带这几个字段
+        let j = serde_json::to_value(&p).unwrap();
+        assert!(p.id.is_none() && j.get("id").is_none() && j.get("subs").is_none() && j.get("lang").is_none());
+    }
+
+    /// 插件比对用的编号：X 的帖子 yt-dlp 回的 `id` 是媒体编号（和网页上封面地址 amplify_video_thumb/<编号>/ 里的一样，2026-11-28 实测）
+    #[test]
+    fn ytdlp_id() {
+        let v = json!({"id": "2126337185918201857", "display_id": "2126359984024027269", "title": "x", "duration": 5.0,
+            "formats": [{"vcodec": "avc1", "acodec": "mp4a", "height": 720, "tbr": 900.0}]});
+        let p = from_ytdlp(&v);
+        assert_eq!(p.id.as_deref(), Some("2126337185918201857"));
+        assert_eq!(serde_json::to_value(&p).unwrap()["id"], "2126337185918201857");
+    }
+
+    /// 插件菜单的「字幕」：读清晰度时顺便带回字幕列表和视频语言（YouTube 自动字幕只列原始语言那一条）
+    #[test]
+    fn ytdlp_subs() {
+        let v = json!({"id": "x", "language": "en", "duration": 5.0, "formats": [{"vcodec": "avc1", "acodec": "mp4a", "height": 720, "tbr": 900.0}],
+            "subtitles": {"zh-Hans": [{"ext": "vtt", "name": "Chinese (Simplified)"}], "live_chat": [{"ext": "json"}]},
+            "automatic_captions": {"en-orig": [{"ext": "vtt", "name": "English (Original)"}], "en": [{"ext": "vtt"}], "de-en": [{"ext": "vtt"}], "fr": [], "ja": [], "ko": [], "es": [], "it": []}});
+        let p = from_ytdlp(&v);
+        assert_eq!(p.lang.as_deref(), Some("en"));
+        let j = serde_json::to_value(&p).unwrap();
+        assert_eq!(j["subs"], json!([{"code": "zh-Hans", "name": "Chinese (Simplified)", "auto": false}, {"code": "en-orig", "name": "English", "auto": true}]));
     }
 
     /// 竖屏的清晰度按短边叫（插件发现：B 站竖屏列成「1920p、854p、640p」）。bilibili-d0e5fb 是 864×1920

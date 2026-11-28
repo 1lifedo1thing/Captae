@@ -241,5 +241,13 @@
   "你刚复制了": "You just copied",
   "填进输入框，先选格式再下载": "Put it in the box to choose a format first",
   "不用了": "No thanks",
-  "来自{name}": "From {name}"
+  "来自{name}": "From {name}",
+  "字幕 · SRT": "Subtitles · SRT",
+  "正在翻译字幕…": "Translating subtitles…",
+  "正在下载字幕…": "Downloading subtitles…",
+  "正在下载字幕": "Downloading subtitles",
+  "文字已写进素材库": "Text added to the library",
+  "没能打开": "Couldn't open it",
+  "字幕没下成": "Couldn't download the subtitles",
+  "从列表里去掉": "Remove from list"
 }

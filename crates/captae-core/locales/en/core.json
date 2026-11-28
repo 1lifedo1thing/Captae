@@ -315,5 +315,9 @@
   "配置文件里的 mcpServers 不是对象，Captae 没有改动它": "mcpServers in the config file isn't an object. Captae didn't change it.",
   "配置文件路径不对": "Invalid config file path",
   "没有装好语音识别组件：这台电脑上的 Python {version} 还没有现成的语音识别组件。请装 Python 3.12（python.org），装好后再试": "Couldn't install speech recognition: there are no ready-made speech recognition packages for Python {version} on this computer yet. Install Python 3.12 (python.org), then try again",
-  "视频 › Captae": "Videos › Captae"
+  "视频 › Captae": "Videos › Captae",
+  "不认识的字幕语言 {code}": "Unrecognized subtitle language {code}",
+  "这个视频在网站上没有这条字幕": "This video doesn't have that subtitle on the site",
+  "网站一时不让下字幕（请求太多），过一会儿再试": "The site is temporarily blocking subtitle downloads (too many requests). Try again in a moment",
+  "字幕": "Subtitles"
 }

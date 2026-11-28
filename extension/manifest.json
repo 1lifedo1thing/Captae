@@ -65,6 +65,7 @@
         "lib/xcard.js",
         "lib/article.js",
         "lib/zip.js",
+        "lib/sites/*.js",
         "lib/i18n/*.json",
         "lib/ui.css",
         "fonts/*.woff2"

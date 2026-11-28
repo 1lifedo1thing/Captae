@@ -877,7 +877,7 @@ impl Core {
                         }
                     }
                     match res? {
-                        ytdlp::Probed::List { title, entries } => {
+                        ytdlp::Probed::List { title, entries, .. } => {
                             // 播放列表、多视频帖子：停下来等用户选（state=pause + phase=probe + choose）
                             let n = entries.len();
                             h.update(|j| {

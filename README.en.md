@@ -18,6 +18,8 @@ AI assistants such as Claude and Cursor can also have it download, find items an
 - **Send to AI**: turns a video into a transcript plus key frames on your clipboard. Paste it into an AI chat and the AI can understand the video.
 - **Copy a link, then download**: if you copy a video link and open Captae within a minute, it asks on the Downloads page whether to download it (nothing pops up at the moment you copy). You can also paste straight into Captae.
 - **Browser extension**: a download button and a quality menu appear next to videos on web pages, with progress in the bottom-right corner. The toolbar panel lists the videos, audio and images you can download from the page, and recent finds also show up in Captae's sidebar.
+  On YouTube, X, RedNote, Bilibili, TikTok, Douyin, Instagram and Facebook, the “Download” button sits right in the site's own row of buttons (next to Like and Share), and in a feed each post's button downloads that post's video.
+  RedNote image posts and X image posts download as original images, and for videos with subtitles you can download just the subtitles (SRT) from the menu.
 - **AI assistants**: the MCP server offers tools for downloading, converting, subtitles, trimming, combining, searching the library, presets, Send to AI and more. You can turn it off entirely or allow only some tools, and every call is logged.
 - **Languages**: the interface, messages and command line support 简体中文, English, 繁體中文, 日本語, 한국어, Deutsch, Español and Français. It follows your system by default and can be changed in Settings.
 

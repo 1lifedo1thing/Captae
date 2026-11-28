@@ -440,6 +440,8 @@ function request(it, tab, ch = {}) {
   else if (q !== 'best' && it.src === 'page') r.quality = q;
   // 正在直播：用户点了「从现在开始录」
   if (ch.live) r.record_live = true;
+  // 多视频的帖子里只下网页上那一个（content.js 的 verify 对上的那一条，从 1 开始）
+  if (ch.item) r.playlist_item = ch.item;
   const v = it.hls ? pickVariant(it, ch) : null;
   if (v) {
     // 选了哪一路就直接给那一路，不再让桌面端等选择；
@@ -480,7 +482,9 @@ async function downloadUrl(tabId, url, ch) {
   const tab = await tabInfo(tabId);
   url = canonicalPage(url);
   const isPage = url === canonicalPage(tab.url || '');
-  const it = { url, src: isPage ? 'page' : 'link', hls: /\.m3u8(\?|$)/i.test(url), variants: [] };
+  // 信息流里别的帖子（X 首页上的一条、小红书弹窗里的笔记）：也是整页交给下载引擎（清晰度按高度选），只是不算这个标签页那一行
+  const asPage = isPage || !!pageSite(url);
+  const it = { url, src: asPage ? 'page' : 'link', hls: /\.m3u8(\?|$)/i.test(url), variants: [] };
   const req = request(it, tab, ch);
   if (!isPage) req.page_title = null;
   const login = await withLogin(req, tabId, tab, req.url);
@@ -590,6 +594,16 @@ async function share(tabId, itemId, url) {
   return { ...r, login };
 }
 
+/* 菜单「字幕」那一节：按网址只下网站上的一条字幕（Captae 的后台任务，回 {task}，网页卡片用 task 轮询）。
+ * 带上这个网站的登录状态（同一套取法、同一个开关）：B 站的 CC、AI 字幕要登录 */
+async function subs(tabId, url, code, title, translate) {
+  const tab = await tabInfo(tabId);
+  const opts = { url: canonicalPage(url || tab.url), code: String(code || ''), title: title || null, translate: !!translate };
+  const login = await withLogin(opts, tabId, tab, opts.url);
+  const r = await native('subs', { opts }).catch(withState(login));
+  return { ...r, login };
+}
+
 /* 网页元素里的大图、视频、音频：浏览器缓存里的东西不会再发网络请求，旁听不到，靠内容脚本从网页里找出来补上。
  * 只补直链（http/https），blob: 播放器靠嗅探到的 M3U8；整页交给下载引擎的网站不补视频 */
 function addFromDom(t, media) {
@@ -669,6 +683,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'tab-media': return tabMedia(tabId);
       case 'jobs': return native('jobs', { ids: m.ids });
       case 'share': return share(tabId, m.itemId, m.url);
+      case 'subs': return subs(tabId, m.url, m.code, m.title, m.translate);
       case 'task': return native('task', { task: m.id });
       case 'task-cancel': return native('task-cancel', { task: m.id });
       case 'recopy': return native('recopy', { task: m.id });

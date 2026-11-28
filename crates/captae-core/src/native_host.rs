@@ -1036,6 +1036,11 @@ impl Host {
                 let c = ensure_app(paths).await.ok_or_else(not_running)?;
                 c.share(m["opts"].clone()).await
             }
+            // 菜单「字幕」那一节：按网址只下一条字幕（桌面端的后台任务，插件用 task 轮询）
+            "subs" => {
+                let c = ensure_app(paths).await.ok_or_else(not_running)?;
+                c.subs(m["opts"].clone()).await
+            }
             // 打开窗口，可以带上要去的地方：{page} / {asset} / {job} / {paste}
             "open" => {
                 let c = ensure_app(paths).await.ok_or_else(not_running)?;

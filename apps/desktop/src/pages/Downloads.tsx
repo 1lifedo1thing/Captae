@@ -41,6 +41,7 @@ import { Topbar } from "@/shell/Topbar";
 import { AT, Composer } from "./downloads/Composer";
 import { Detail } from "./downloads/Detail";
 import { JobRow } from "./downloads/JobRow";
+import { SubsRow } from "./downloads/SubsRow";
 import { FMT, inTab, recBusy, viewOf, type FmtChoice, type Tab } from "./downloads/model";
 
 const EASE = [0.23, 1, 0.32, 1] as const;
@@ -90,8 +91,17 @@ export function Downloads() {
     [all],
   );
   const list = lists[tab];
+  // 浏览器插件交来的字幕任务（core 的 subs 任务）：列在各页签最上面（正在下 / 好了 / 没下成），取消了的不列
+  const tasks = useApp((s) => s.tasks);
+  const subs = useMemo(() => {
+    const L = Object.values(tasks)
+      .filter((x) => x.kind === "subs" && x.st !== "cancel")
+      .sort((a, b) => b.id - a.id);
+    return { run: L.filter((x) => x.st === "run"), done: L.filter((x) => x.st === "ok"), fail: L.filter((x) => x.st === "err") };
+  }, [tasks]);
+  const subList = subs[tab];
   const selected = list.find((j) => j.id === sel) ?? list[0] ?? null;
-  const mode = all.length ? "list" : "empty";
+  const mode = all.length || subs.run.length + subs.done.length + subs.fail.length ? "list" : "empty";
   // 主区 900px 以上才把详情放在右边一列（列表至少还有 540px，行里的清晰度选项放得下）；窄了改成点开才出来的浮卡
   const wide = useWideEnough(mainRef, 900, [mode], () => innerWidth - 16 - (innerWidth <= 760 || getPref("sideOff", false) ? 0 : 244) >= 900);
   const minute = useMinute(tab === "done");
@@ -370,9 +380,9 @@ export function Downloads() {
                 value={tab}
                 onChange={(v) => setTab(v as Tab)}
                 options={[
-                  { value: "run", label: t("进行中"), count: lists.run.length || undefined },
-                  { value: "done", label: t("已完成"), count: lists.done.length || undefined },
-                  { value: "fail", label: t("失败"), count: lists.fail.length || undefined },
+                  { value: "run", label: t("进行中"), count: lists.run.length + subs.run.length || undefined },
+                  { value: "done", label: t("已完成"), count: lists.done.length + subs.done.length || undefined },
+                  { value: "fail", label: t("失败"), count: lists.fail.length + subs.fail.length || undefined },
                 ]}
               />
             }
@@ -412,10 +422,13 @@ export function Downloads() {
               </>
             }
           />
-          {list.length ? (
+          {list.length || subList.length ? (
             <ul className="cp-jobs" role="listbox" aria-label={t("下载列表")} ref={listRef}>
               {/* 换页签时整个重来、不播进场（功能性数据不重播，配方 c1）；同一页签里的增删才有进退场和让位 */}
               <AnimatePresence key={tab} mode="popLayout" initial={false}>
+                {subList.map((x) => (
+                  <SubsRow key={`subs-${x.id}`} task={x} layoutOn={list.length + subList.length <= 40} />
+                ))}
                 {list.map((j) => (
                   <JobRow
                     key={j.id}

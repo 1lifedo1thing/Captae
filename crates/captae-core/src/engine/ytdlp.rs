@@ -202,8 +202,8 @@ pub enum Probed {
     /// 单个视频。`raw` 是 yt-dlp 的原始 JSON（下载时 `--load-info-json` 用）；
     /// `extra` 是读取时额外加过的参数（YouTube 换了客户端），下载时照用
     Video { info: MediaInfo, raw: Value, playlist: Option<PlaylistRef>, extra: Vec<String> },
-    /// 播放列表、多视频帖子：等用户选条目
-    List { title: Option<String>, entries: Vec<Entry> },
+    /// 播放列表、多视频帖子：等用户选条目。`id` 是列表本身的编号（Instagram 多图帖子是帖子的短编号，插件拿它比对是不是这条帖子）
+    List { title: Option<String>, entries: Vec<Entry>, id: Option<String> },
 }
 
 pub fn is_youtube(url: &str) -> bool {
@@ -502,7 +502,7 @@ async fn probe_url_uncached(tools: &Toolbox, http: &reqwest::Client, r: &ProbeRe
                     };
                     return Ok(Probed::Video { info, raw, playlist, extra });
                 }
-                Interp::Done(Probed::List { title, mut entries }) => {
+                Interp::Done(Probed::List { title, mut entries, id }) => {
                     if bilibili_parts(&url) {
                         name_bilibili_parts(http, &url, &mut entries).await;
                     }
@@ -510,7 +510,7 @@ async fn probe_url_uncached(tools: &Toolbox, http: &reqwest::Client, r: &ProbeRe
                         Some(c) => Some(tr!("{channel} · 频道里最新的视频", channel = c)),
                         None => title,
                     };
-                    return Ok(Probed::List { title, entries });
+                    return Ok(Probed::List { title, entries, id });
                 }
                 // YouTube 频道主页：「条目」是 Videos / Live / Shorts 几个标签页，改读「视频」标签（FIXES 第 14 项）
                 Interp::Tab { url: u, channel: c, label } if !followed => {
@@ -1027,7 +1027,8 @@ fn interpret(v: Value, url: &str, item: Option<u32>, record_live: bool) -> std::
         return Err(Failure::new(ErrorCode::NoMedia, tr!("这个列表里没有视频"), "playlist has no entries"));
     }
     let title = v.get("title").and_then(Value::as_str).map(str::to_string);
-    Ok(Interp::Done(Probed::List { title, entries: entries_from(&entries, url) }))
+    let id = v.get("id").and_then(Value::as_str).map(str::to_string);
+    Ok(Interp::Done(Probed::List { title, entries: entries_from(&entries, url), id }))
 }
 
 /// 列表条目 → 界面上的条目。还没解析的（`_type: url`）直接下它自己的地址；
@@ -1412,7 +1413,7 @@ mod tests {
                 {"id": "2", "title": "Higgsfield - post #2", "duration": 8.0, "webpage_url": "https://twitter.com/higgsfield/status/2108384911245869197", "formats": [{"url": "https://video.twimg.com/b.mp4"}]}
             ]});
         let u = "https://x.com/higgsfield/status/2108384911245869197";
-        let Ok(Interp::Done(Probed::List { title, entries })) = interpret(tweet.clone(), u, None, false) else { panic!() };
+        let Ok(Interp::Done(Probed::List { title, entries, .. })) = interpret(tweet.clone(), u, None, false) else { panic!() };
         assert_eq!(title.as_deref(), Some("Higgsfield - post"));
         assert_eq!(entries.len(), 2);
         assert_eq!((entries[1].n, entries[1].item, entries[1].dur), (2, Some(2), Some(8.0)));

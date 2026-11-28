@@ -34,6 +34,13 @@ pub struct FocusTarget {
     pub job: Option<u64>,
     /// 下载页，并打开粘贴链接的输入框
     pub paste: bool,
+    /// 在访达（文件管理器）里显示这个后台任务写出来的文件（插件「在访达中显示」下好的字幕）。
+    /// 插件只能指定是哪个任务，不能传路径：路径由下面的 `reveal` 在本机接口里按任务结果填上
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<u64>,
+    /// 要在文件管理器里选中的文件（只由本机接口按 `task` 填，不从请求里读）
+    #[serde(skip)]
+    pub reveal: Option<std::path::PathBuf>,
 }
 
 impl FocusTarget {
@@ -227,7 +234,13 @@ async fn probe(State(s): State<AppState>, h: HeaderMap, Json(b): Json<ProbeBody>
     cookies.extend(crate::login::take_cookie_header(&mut headers, &b.url));
     let dir = crate::login::auth_dir(&s.core.paths);
     let p = crate::probe::probe_ext(&s.core.toolbox(), &s.core.http(), &b.url, &headers, cookies, b.user_agent, dir).await.map_err(|e| ApiError(e).into_response())?;
-    Ok(Json(serde_json::to_value(p).unwrap()))
+    let mut v = serde_json::to_value(p).unwrap();
+    // 插件菜单「字幕」里要不要给「翻译成…」：设置里填了翻译接口和模型才给
+    let st = s.core.settings();
+    if !v["subs"].is_null() && !st.llm_base_url.trim().is_empty() && !st.llm_model.trim().is_empty() {
+        v["canTranslate"] = json!(true);
+    }
+    Ok(Json(v))
 }
 
 #[derive(Deserialize, Default)]
@@ -255,8 +268,38 @@ async fn task(State(s): State<AppState>, h: HeaderMap, AxPath(id): AxPath<u64>) 
 
 async fn focus(State(s): State<AppState>, h: HeaderMap, body: Option<Json<FocusTarget>>) -> Result<Json<Value>, StatusCode> {
     authed(&s, &h)?;
-    (s.on_focus)(body.map(|b| b.0).unwrap_or_default());
+    let mut t = body.map(|b| b.0).unwrap_or_default();
+    if let Some(id) = t.task {
+        // 只认字幕任务写出来、还在的文件
+        let path = s.core.task(id).filter(|x| x.kind == "subs").and_then(|x| x.result).and_then(|r| r["path"].as_str().map(std::path::PathBuf::from)).filter(|p| p.is_file());
+        match path {
+            Some(p) => t.reveal = Some(p),
+            None => return Err(StatusCode::NOT_FOUND),
+        }
+    }
+    (s.on_focus)(t);
     Ok(Json(json!({"ok": true})))
+}
+
+/// 浏览器插件菜单「字幕」那一节：按网址只下网站上的一条字幕，在后台任务里跑，回 `{task}`，插件轮询 `/v1/tasks/{id}`。
+/// 种类叫 subs（不叫 subtitle）：桌面端下载页把它列成一行；subtitle 是素材库「生成字幕」的，素材库按它认自己的进度
+async fn subs(State(s): State<AppState>, h: HeaderMap, Json(o): Json<crate::subtitle::UrlSubs>) -> Result<Json<Value>, StatusCode> {
+    authed(&s, &h)?;
+    let core = s.core.clone();
+    let title = o.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| o.url.clone());
+    // 已经在素材库里的视频：任务记在那条素材上（素材库里看得到进度）
+    let asset = core.lib.find_by_url(&o.url, true).ok().flatten().filter(|a| a.kind == "video").map(|a| a.id);
+    let id = core.new_task_id();
+    tokio::spawn(async move {
+        let c2 = core.clone();
+        let _ = core
+            .run_task_as(id, "subs", title, asset, |rep| async move {
+                rep.source(&o.url);
+                crate::subtitle::from_url(&c2, o, |p| rep.pct(p.min(0.99))).await
+            })
+            .await;
+    });
+    Ok(Json(json!({"task": id})))
 }
 
 /// 启动控制接口，返回写入 control.json 的信息。
@@ -277,6 +320,7 @@ pub async fn serve(core: Core, on_focus: OnFocus) -> Result<ControlInfo> {
         .route("/v1/jobs/{id}/action", post(job_action))
         .route("/v1/sniffed", post(sniffed))
         .route("/v1/share", post(share))
+        .route("/v1/subs", post(subs))
         .route("/v1/tasks/{id}", get(task))
         .route("/v1/tasks/{id}/cancel", post(task_cancel))
         .route("/v1/tasks/{id}/copy", post(task_copy))
@@ -376,6 +420,10 @@ impl Client {
     }
     pub async fn share(&self, v: Value) -> Result<Value> {
         self.post("/v1/share", &v).await
+    }
+
+    pub async fn subs(&self, v: Value) -> Result<Value> {
+        self.post("/v1/subs", &v).await
     }
     pub async fn jobs(&self) -> Result<Value> {
         self.get("/v1/jobs").await

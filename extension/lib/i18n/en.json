@@ -253,5 +253,76 @@
   "没能打开 Captae。从应用列表里打开它，再点一次「再试一次」。": "Couldn't open Captae. Open it from your app list, then click “Try again”.",
   "装好 Captae：运行 Captae 的安装程序。": "Install Captae: run the Captae installer.",
   "装好 Captae：安装 .deb 包或 AppImage。": "Install Captae: install the .deb package or the AppImage.",
-  "下载 Captae": "Download Captae"
+  "下载 Captae": "Download Captae",
+  "没对上这条帖子": "Didn't match this post",
+  "Captae 读到的视频和网页上的这个不是同一个，没有发给 AI。打开这条帖子再试。": "The video Captae read isn't the one on this page, so nothing was sent to AI. Open the post and try again.",
+  "没认出这个视频属于哪条帖子": "Couldn't tell which post this video belongs to",
+  "打开这条帖子，在帖子页上再发给 AI。": "Open the post and send it to AI from the post page.",
+  "引用的帖子 · @{user}": "Quoted post · @{user}",
+  "没认出这个视频属于哪条帖子。打开这条帖子，在帖子页上再下。": "Couldn't tell which post this video belongs to. Open the post and download it from the post page.",
+  "没对上这条帖子：Captae 读到的视频和网页上的这个不是同一个。为了不下错，这里先不下载。": "Didn't match this post: the video Captae read isn't the one on this page. To avoid downloading the wrong one, nothing is downloaded here.",
+  "在新标签页打开这条帖子": "Open the post in a new tab",
+  "到帖子页上再下": "Download it from the post page",
+  "这条帖子里的第{k}个视频（共{n}个）": "Video {k} of {n} in this post",
+  "这条帖子的视频": "Video from this post",
+  "这篇笔记 · {n}张图": {
+    "one": "This note · {n} image",
+    "other": "This note · {n} images"
+  },
+  "这篇笔记": "This note",
+  "没认出这是哪篇笔记。打开这篇笔记，在笔记页上再下。": "Couldn't tell which note this is. Open the note and download from the note page.",
+  "这篇笔记里没找到图片。": "No images found in this note.",
+  "原图": "Original image",
+  "连实况图的视频一起": "Includes the Live Photo video",
+  "全部{n}张原图": {
+    "one": "All {n} original image",
+    "other": "All {n} original images"
+  },
+  "打成一个 .zip": "As one .zip",
+  "只下这一张": "Just this one",
+  "第{k}张，正在看的这张": "Image {k}, the one you're viewing",
+  "正在下载图片": "Downloading images",
+  "图片没取到": "Couldn't get the images",
+  "小红书的图片服务器没有回应，过一会儿再试。": "Xiaohongshu's image server didn't respond. Try again in a moment.",
+  "图片下载好了": "Images downloaded",
+  "「{file}」在浏览器的下载文件夹里。": "“{file}” is in your browser's downloads folder.",
+  "有{n}张没取到，其余的已经存好。": {
+    "one": "{n} image couldn't be fetched. The rest are saved.",
+    "other": "{n} images couldn't be fetched. The rest are saved."
+  },
+  "正在用 Captae 下载": "Downloading with Captae",
+  "下载过了 · 用 Captae 再下一次": "Downloaded · Download again with Captae",
+  "用 Captae 下载图片": "Download images with Captae",
+  "自动生成": "Auto-generated",
+  "字幕": "Subtitles",
+  "更多字幕（{n} 种）": {
+    "one": "More subtitles ({n} language)",
+    "other": "More subtitles ({n} languages)"
+  },
+  "翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）": "Translate to English",
+  "先下{name}，再用你在设置里填的翻译接口翻": "Downloads {name} first, then translates it with the translation service in Settings",
+  "返回": "Back",
+  "全部字幕（{n} 种）": {
+    "one": "All subtitles ({n} language)",
+    "other": "All subtitles ({n} languages)"
+  },
+  "在访达中显示": "Show in Finder",
+  "在文件资源管理器中显示": "Show in File Explorer",
+  "在文件管理器中显示": "Show in File Manager",
+  "正在下载字幕": "Downloading subtitles",
+  "正在下载字幕…": "Downloading subtitles…",
+  "正在翻译…": "Translating…",
+  "字幕没下成": "Couldn't download the subtitles",
+  "复制文字": "Copy text",
+  "字幕下载好了": "Subtitles downloaded",
+  "「{file}」放在视频旁边，文字也写进了 Captae 里的这条素材。": "“{file}” is saved next to the video, and the text was added to this item in Captae.",
+  "「{file}」在 Captae 的保存位置里。": "“{file}” is in Captae's save location.",
+  "第{k}张§图片帖菜单里单独下其中一张": "Image {k}",
+  "这条帖子 · {n}张图": {
+    "one": "This post · {n} image",
+    "other": "This post · {n} images"
+  },
+  "这条帖子": "This post",
+  "没认出这是哪条帖子。打开这条帖子，在帖子页上再下。": "Couldn't tell which post this is. Open the post and download from the post page.",
+  "这条帖子里没找到图片。": "No images found in this post."
 }

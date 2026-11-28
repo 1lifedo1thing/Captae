@@ -230,47 +230,170 @@ pub fn render(c: &[Cue], fmt: &str) -> Result<(String, &'static str)> {
 }
 
 /// 平台字幕。返回 (字幕, 语言)。
+/// 先读字幕列表，只下要的那一条：原来一次要 `zh.*,en.*,ja.*`，YouTube 会把机翻出来的几十种语言一起下，常被 429 拦（2026-11-28 实测）。
+/// `lang`：从字幕列表里选的完整代码（en-orig、zh-Hans）直接下那一条；短代码（zh、en）挑这门语言里人工字幕优先的那条；
+/// 没给时人工字幕优先、界面语言优先，没有人工字幕用视频原语言的自动字幕。
 pub async fn platform(core: &Core, url: &str, lang: Option<&str>, work: &Path) -> Result<(Vec<Cue>, String)> {
     if url.is_empty() {
         bail!(tr!("这个素材没有来源链接，没法下载网站字幕"));
     }
-    tokio::fs::create_dir_all(work).await?;
-    // 下载下来的字幕文件：读完、出错（比如这个视频没有字幕）、被取消都删
-    let _work = crate::tasks::Scratch::new(work);
-    // 短代码（zh、en）匹配这门语言的所有变体；从字幕列表里选的完整代码（en-orig、zh-Hans）只下那一条
-    let langs = match lang {
-        Some(l) if l.len() <= 3 => format!("{l}.*,{l}"),
-        Some(l) => l.to_string(),
-        None => "zh.*,en.*,ja.*".into(),
-    };
-    let mut c = core.toolbox().command(Tool::YtDlp)?;
-    c.args(["--skip-download", "--write-subs", "--write-auto-subs", "--no-playlist", "--sub-format", "vtt/srt/best", "--sub-langs", &langs, "-P"])
-        .arg(work)
-        .args(["-o", "sub.%(ext)s"])
-        .arg(url);
-    crate::tools::run_ok(c).await.context(tr!("下载网站字幕失败"))?;
-    let mut best: Option<(PathBuf, String)> = None;
-    let mut rd = tokio::fs::read_dir(work).await?;
-    while let Some(e) = rd.next_entry().await? {
-        let n = e.file_name().to_string_lossy().to_string();
-        if let Some(rest) = n.strip_prefix("sub.") {
-            let mut parts = rest.rsplitn(2, '.');
-            let _ext = parts.next();
-            let l = parts.next().unwrap_or("").to_string();
-            // 和要的语言完全一样的优先；否则优先不带后缀的（YouTube 机翻字幕带 -xx 后缀）
-            let exact = lang.map(|x| x == l).unwrap_or(false);
-            let cur_exact = best.as_ref().map(|(_, b)| lang.map(|x| x == b).unwrap_or(false)).unwrap_or(false);
-            if best.is_none() || exact || (!cur_exact && !l.contains('-')) {
-                best = Some((e.path(), l));
-            }
+    let code = match lang {
+        Some(l) if l.len() > 3 => l.to_string(),
+        _ => {
+            let list = tracks(core, url).await?;
+            pick_track(&list, lang, crate::i18n::current().code()).map(|t| t.code.clone()).ok_or_else(|| anyhow!(tr!("这个视频在网站上没有字幕")))?
         }
-    }
-    let (p, l) = best.ok_or_else(|| anyhow!(tr!("这个视频在网站上没有字幕")))?;
-    let cues = parse(&tokio::fs::read_to_string(&p).await?);
+    };
+    let text = fetch_one(core, url, &code, work, None).await?;
+    let cues = parse(&text);
     if cues.is_empty() {
         bail!(tr!("网站字幕是空的"));
     }
-    Ok((cues, l))
+    Ok((cues, code))
+}
+
+/// 从字幕列表里挑一条：`want` 给了短代码（zh、en）就只看这门语言；没给时先看界面语言 `ui`。人工字幕排在自动字幕前面（列表本来就是这个顺序）
+pub fn pick_track<'a>(list: &'a [Track], want: Option<&str>, ui: &str) -> Option<&'a Track> {
+    let base = |c: &str| c.split(['-', '_']).next().unwrap_or(c).to_ascii_lowercase();
+    match want {
+        Some(w) => list.iter().find(|t| base(&t.code) == base(w)),
+        None => list.iter().find(|t| !t.auto && base(&t.code) == base(ui)).or_else(|| list.iter().find(|t| !t.auto)).or_else(|| list.first()),
+    }
+}
+
+/// 只下网站上的这一条字幕（`code` 是字幕列表里的完整代码），返回字幕文件的内容。下载下来的文件在 `work` 里，读完、出错、被取消都删。
+/// 碰到 429（太多请求）等 3 秒、8 秒各再试一次。`auth`：浏览器插件带来的登录状态（B 站的 CC、AI 字幕要登录）
+async fn fetch_one(core: &Core, url: &str, code: &str, work: &Path, auth: Option<&crate::login::Auth>) -> Result<String> {
+    // 字幕代码当 yt-dlp 的参数用（它按正则匹配）：只认字母、数字、- 和 _
+    if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        bail!(tr!("不认识的字幕语言 {code}", code = code));
+    }
+    tokio::fs::create_dir_all(work).await?;
+    let _work = crate::tasks::Scratch::new(work);
+    let mut last = String::new();
+    for wait in [0u64, 3, 8] {
+        if wait > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        }
+        let mut c = core.toolbox().command(Tool::YtDlp)?;
+        // 临时 cookies 文件要活到 yt-dlp 退出
+        let (extra, _cookies) = match auth {
+            Some(a) if !a.is_empty() => a.ytdlp()?,
+            _ => (vec![], None),
+        };
+        c.args(&extra)
+            .args(["--skip-download", "--write-subs", "--write-auto-subs", "--no-playlist", "--sub-format", "vtt/srt/best", "--sub-langs", code, "-P"])
+            .arg(work)
+            .args(["-o", "sub.%(ext)s"])
+            .arg(url);
+        let out = crate::tools::output(&mut c).await.context(tr!("下载网站字幕失败"))?;
+        let mut rd = tokio::fs::read_dir(work).await?;
+        while let Some(e) = rd.next_entry().await? {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("sub.") && (n.ends_with(".vtt") || n.ends_with(".srt")) && e.metadata().await.map(|m| m.len() > 0).unwrap_or(false) {
+                return Ok(tokio::fs::read_to_string(e.path()).await?);
+            }
+        }
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        // yt-dlp 碰到 429 只打一行 WARNING，照样正常退出，只是没有字幕文件
+        if !err.contains("HTTP Error 429") {
+            if !out.status.success() {
+                return Err(anyhow::Error::new(crate::errors::classify(&err, url)));
+            }
+            bail!(tr!("这个视频在网站上没有这条字幕"));
+        }
+        last = err;
+    }
+    tracing::info!("下字幕一直被 429 拦：{}", last.lines().last().unwrap_or(""));
+    bail!(tr!("网站一时不让下字幕（请求太多），过一会儿再试"))
+}
+
+/// 翻译字幕时的目标语言：界面语言的名字（和桌面端「翻译成」一样，简体中文写「中文」）
+pub fn translate_target() -> &'static str {
+    match crate::i18n::current().code() {
+        "zh-CN" => "中文",
+        "zh-TW" => "繁體中文",
+        "ja" => "日本語",
+        "ko" => "한국어",
+        "de" => "Deutsch",
+        "es" => "Español",
+        "fr" => "Français",
+        _ => "English",
+    }
+}
+
+/// 浏览器插件菜单「字幕」那一节的一条：按网址只下网站上的这一条字幕（不下视频），转成 SRT 存下来。
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UrlSubs {
+    pub url: String,
+    /// 字幕列表里的完整代码（en、zh-Hans、en-orig）
+    pub code: String,
+    /// 视频标题（文件名用）
+    pub title: Option<String>,
+    /// 下好以后翻译成界面语言（要在设置里填了翻译接口）
+    pub translate: bool,
+    /// 插件带来的登录状态（只给这一次用，不写进任务记录）
+    pub cookies: Vec<crate::login::Cookie>,
+    pub user_agent: Option<String>,
+}
+
+/// 按网址下一条字幕。这个视频已经在素材库里时：SRT 放在视频文件旁边，文字写进那条素材（全文检索搜得到）；
+/// 不在时放到保存位置（设置里的保存位置，没设是「影片 › Captae」），文件名「视频标题.语言.srt」。
+/// 返回 `{path, file, lang, cues, text, assetId}`，`text` 是纯文字稿（插件「复制文字」用，最多 20 万字）
+pub async fn from_url(core: &Core, o: UrlSubs, on: impl Fn(f64)) -> Result<serde_json::Value> {
+    if !o.url.starts_with("http") {
+        bail!(tr!("链接不完整"));
+    }
+    crate::tasks::sweep_scratch(&core.paths.work);
+    let work = core.paths.work.join(format!("subs-url-{}", crate::util::now_ms()));
+    on(0.05);
+    // YouTube 先不带登录状态，网站说要登录、要验证时再带上试一次（和下载时的规矩一样）；别的网站带着
+    let auth = if o.cookies.is_empty() { None } else { Some(crate::login::extension_auth(o.cookies.clone(), o.user_agent.clone(), &core.toolbox(), crate::login::auth_dir(&core.paths)).await) };
+    let yt = crate::login::is_youtube(&o.url);
+    let text = match fetch_one(core, &o.url, &o.code, &work, if yt { None } else { auth.as_ref() }).await {
+        Err(e) if yt && auth.is_some() && crate::errors::failure_in(&e).is_some_and(|f| matches!(f.code, crate::errors::ErrorCode::NeedLogin | crate::errors::ErrorCode::NeedVerify)) => fetch_one(core, &o.url, &o.code, &work, auth.as_ref()).await?,
+        r => r?,
+    };
+    let mut cues = parse(&text);
+    if cues.is_empty() {
+        bail!(tr!("网站字幕是空的"));
+    }
+    let mut lang = o.code.clone();
+    if o.translate {
+        on(0.3);
+        cues = translate(core, &cues, translate_target()).await?;
+        lang = crate::i18n::current().code().to_string();
+    }
+    on(0.95);
+    let asset = core.lib.find_by_url(&o.url, true)?.filter(|a| a.kind == "video" && a.path.exists());
+    let (dir, stem) = match &asset {
+        Some(a) => (a.path.parent().map(Path::to_path_buf).unwrap_or_default(), a.path.file_stem().unwrap_or_default().to_string_lossy().to_string()),
+        None => {
+            let s = core.settings();
+            let dir = Some(PathBuf::from(&s.save_dir)).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| core.paths.movies.clone());
+            let title = o.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| tr!("字幕"));
+            (dir, crate::util::safe_name(&title))
+        }
+    };
+    tokio::fs::create_dir_all(&dir).await?;
+    let (body, _) = render(&cues, "srt")?;
+    let out = crate::util::unique_path(dir.join(format!("{stem}.{}.srt", crate::util::safe_name(&lang))));
+    tokio::fs::write(&out, body).await?;
+    let txt = to_txt(&cues);
+    if let Some(a) = &asset {
+        core.lib.set_transcript(a.id, &txt)?;
+        core.emit(crate::model::Event::Library);
+    }
+    let short: String = txt.chars().take(200_000).collect();
+    Ok(serde_json::json!({
+        "path": out,
+        "file": out.file_name().map(|n| n.to_string_lossy().to_string()),
+        "lang": lang,
+        "cues": cues.len(),
+        "text": short,
+        "assetId": asset.map(|a| a.id),
+    }))
 }
 
 /// 本地识别。
@@ -501,6 +624,20 @@ mod tests {
         }
         assert!(!std::fs::read_dir(&paths.work).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("whisper-")), "转出来的音频要删掉");
     }
+    /// 素材库「生成字幕」没指定语言时挑哪一条：人工字幕、界面语言优先；短代码只看这门语言
+    #[test]
+    fn pick() {
+        let t = |code: &str, auto: bool| Track { code: code.into(), name: code.into(), auto };
+        let list = vec![t("en", false), t("zh-Hans", false), t("ja-orig", true)];
+        assert_eq!(pick_track(&list, None, "zh-CN").unwrap().code, "zh-Hans");
+        assert_eq!(pick_track(&list, None, "ko").unwrap().code, "en");
+        assert_eq!(pick_track(&list, Some("ja"), "zh-CN").unwrap().code, "ja-orig");
+        assert!(pick_track(&list, Some("fr"), "zh-CN").is_none());
+        let auto = vec![t("ko-orig", true)];
+        assert_eq!(pick_track(&auto, None, "zh-CN").unwrap().code, "ko-orig");
+        assert!(pick_track(&[], None, "en").is_none());
+    }
+
     #[test]
     fn roundtrip() {
         let c = vec![Cue { start: 107.0, end: 110.5, text: "What brings you to the land of the gatekeepers?".into() }, Cue { start: 3723.25, end: 3724.0, text: "A dragon.".into() }];

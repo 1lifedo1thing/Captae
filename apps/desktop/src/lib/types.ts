@@ -173,6 +173,8 @@ export type TaskStatus = {
   err?: string;
   note?: string;
   eta?: number;
+  /** 对哪个网页做的（插件按网址下字幕的 subs 任务有） */
+  src?: string;
 };
 
 /** AI 助手调用记录 */
