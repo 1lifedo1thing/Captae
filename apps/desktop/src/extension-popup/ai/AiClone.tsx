@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Select } from "@/components/ui/select";
 import { ThinkingLoader } from "@/components/ui/thinking-loader";
-import { decimal, t } from "@/i18n";
+import { decimal, N_, t } from "@/i18n";
 import { CaptaeLogo, Icon, StepTimeline, type Step } from "@/parts";
 import { send } from "../bridge";
 import {
@@ -42,12 +42,26 @@ const MODEL_KEY = "captae:aiModel";
 const pct = (x: number) => `${decimal(x * 100, 1)}%`;
 const kTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
+/** 回放服务（site.rs）：地址和这次的访问令牌。读清单、截图、大纲时令牌放在 x-captae-token 头里；
+ *  在浏览器里打开（工程预览、截工程的图）用入口地址 /__captae/enter，先换成 cookie 再跳过去 */
+type Replay = { base: string; token: string };
+const replayGet = (r: Replay, path: string, signal?: AbortSignal) => fetch(`${r.base}${path}`, { headers: { "x-captae-token": r.token }, signal });
+const replayJson = async <T,>(r: Replay, path: string, signal?: AbortSignal): Promise<T> => {
+  const x = await replayGet(r, path, signal);
+  if (!x.ok) throw new Error(`HTTP ${x.status}`);
+  return x.json();
+};
+const enterUrl = (r: Replay, to: string) => `${r.base}/__captae/enter?${new URLSearchParams({ t: r.token, to })}`;
+
 /** 网址 → 同一张图的 blob: 地址：从回放服务（127.0.0.1）读的图画到 canvas 上会被当成跨域、读不出像素，先取成 blob */
-async function blobUrl(u: string, signal?: AbortSignal): Promise<string> {
-  const r = await fetch(u, { signal });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return URL.createObjectURL(await r.blob());
+async function blobUrl(r: Replay, path: string, signal?: AbortSignal): Promise<string> {
+  const x = await replayGet(r, path, signal);
+  if (!x.ok) throw new Error(`HTTP ${x.status}`);
+  return URL.createObjectURL(await x.blob());
 }
+
+/** 系统里废纸篓的叫法（插件页拿不到桌面端的 lib/os，照 navigator.platform 认，和 lib/os.ts 的 TRASH 同一套说法） */
+const TRASH = /Mac/.test(navigator.platform) ? N_("废纸篓") : /Win/.test(navigator.platform) ? N_("回收站") : N_("回收站§GNOME、KDE 里的叫法（英文是 Trash）");
 
 export function AiClone() {
   const params = useMemo(() => new URLSearchParams(location.search), []);
@@ -58,7 +72,7 @@ export function AiClone() {
   const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY) || "");
   const [sites, setSites] = useState<SiteItem[]>([]);
   const [site, setSite] = useState<number | null>(Number(params.get("asset")) || null);
-  const [base, setBase] = useState("");
+  const [replay, setReplay] = useState<Replay | null>(null);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [page, setPage] = useState(0);
   const [original, setOriginal] = useState("");
@@ -103,12 +117,12 @@ export function AiClone() {
     setManifest(null);
     setOriginal("");
     setPage(0);
-    send<{ url: string }>({ t: "site-base", id: site })
+    send<{ url: string; base: string; token: string }>({ t: "site-base", id: site })
       .then(async (r) => {
-        const b = new URL(r.url).origin;
-        const m: Manifest = await fetch(`${b}/__captae/manifest`).then((x) => x.json());
+        const rp = { base: r.base, token: r.token };
+        const m = await replayJson<Manifest>(rp, "/__captae/manifest");
         if (!live) return;
-        setBase(b);
+        setReplay(rp);
         setManifest(m);
       })
       .catch((e: Error) => live && setErr(e.message));
@@ -119,10 +133,10 @@ export function AiClone() {
   const pages = manifest?.pages.filter((p) => p.shot) ?? [];
   const cur = pages[page];
   useEffect(() => {
-    if (!base || !cur) return;
+    if (!replay || !cur) return;
     let live = true,
       made = "";
-    blobUrl(`${base}/__captae/${cur.shot}`)
+    blobUrl(replay, `/__captae/${cur.shot}`)
       .then((u) => {
         made = u;
         if (live) setOriginal(u);
@@ -132,7 +146,7 @@ export function AiClone() {
       live = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [base, cur]);
+  }, [replay, cur]);
 
   const pickModel = (id: string) => {
     setModel(id);
@@ -142,11 +156,15 @@ export function AiClone() {
   /* ---------- 复刻 ---------- */
   const running = phase === "read" || phase === "write" || phase === "shot";
 
-  const write = (files: ProjectFile[], o: Outline) =>
-    send<{ copied: number }>({ t: "site-project", id: site, clear: true, files: [...files, ...usedSvgs(files, o)], copies: usedAssets(files, o) });
+  /** 写进 project/。fresh：这次复刻的第一轮，已有的工程整个移进废纸篓；之后几轮（和最后留下最好的那一轮）直接覆盖这次写的 */
+  const write = async (files: ProjectFile[], o: Outline, fresh: boolean) => {
+    const r = await send<{ copied: number }>({ t: "site-project", id: site, fresh, clear: !fresh, files: [...files, ...usedSvgs(files, o)], copies: usedAssets(files, o) });
+    setSites((list) => list.map((x) => (x.id === site ? { ...x, project: true } : x)));
+    return r;
+  };
 
   const start = async () => {
-    if (!cur || site == null) return;
+    if (!cur || site == null || !replay) return;
     const ctl = new AbortController();
     ac.current = ctl;
     setErr("");
@@ -157,7 +175,7 @@ export function AiClone() {
     const done: Round[] = [];
     try {
       const o: Outline = cur.outline
-        ? await fetch(`${base}/__captae/${cur.outline}`, { signal: ctl.signal }).then((x) => x.json())
+        ? await replayJson<Outline>(replay, `/__captae/${cur.outline}`, ctl.signal)
         : { url: cur.url, title: cur.title, width: 1280, height: 0, text: "(no outline recorded for this page)", assets: [], svgs: [], fonts: [] };
       const { urls, sliceH } = await slices(original, o.width);
       let messages: Message[] = firstMessages(o, urls, sliceH);
@@ -169,8 +187,8 @@ export function AiClone() {
         const files = parseFiles(text);
         if (!files.some((f) => f.path === "index.html")) throw new Error(t("模型没有按要求交回 index.html，换一个模型再试试。"));
         setPhase("shot");
-        await write(files, o);
-        const shot: string = await send<string>({ t: "ai-shot", url: `${base}/__captae/project/index.html`, width: o.width });
+        await write(files, o, n === 1);
+        const shot: string = await send<string>({ t: "ai-shot", url: enterUrl(replay, "/__captae/project/index.html"), width: o.width });
         if (ctl.signal.aborted) break;
         const c = await compare(original, shot, o.width);
         const r: Round = { n, files, shot, diff: c.diff, regions: c.regions, tokens };
@@ -196,9 +214,9 @@ export function AiClone() {
     if (!done.length) return;
     const b = done.reduce((x, y) => (y.diff < x.diff ? y : x));
     setBest(b.n);
-    if (b.n !== done[done.length - 1].n) {
-      const outline = o ?? (cur?.outline ? await fetch(`${base}/__captae/${cur.outline}`).then((x) => x.json()) : null);
-      if (outline) await write(b.files, outline);
+    if (b.n !== done[done.length - 1].n && replay) {
+      const outline = o ?? (cur?.outline ? await replayJson<Outline>(replay, `/__captae/${cur.outline}`) : null);
+      if (outline) await write(b.files, outline, false);
     }
   };
 
@@ -279,6 +297,8 @@ export function AiClone() {
     );
 
   const siteInfo = sites.find((s) => s.id === site);
+  // 已经有 AI 复刻的工程（以前做的、这一页刚做的）：再开始一次，旧的整个移进废纸篓
+  const hasProject = !!siteInfo?.project || rounds.length > 0;
   return (
     <div className="ai">
       <header className="ai-head">
@@ -317,6 +337,7 @@ export function AiClone() {
         <p className="ai-note">
           {t("网页的截图和文字会发给 magpie 里选的模型，用的是 magpie 里的额度。写好以后截图和原网页对照，差得多就再改，最多 {n} 轮。", { n: MAX_ROUNDS })}
           {cur && !cur.outline && <> {t("这一页是旧版录的，没有网页大纲，只能照截图写，会差一些。")}</>}
+          {hasProject && !running && <> {t("这个网站已经有 AI 复刻的工程，开始以后旧的会整个移到{trash}。", { trash: t(TRASH) })}</>}
         </p>
       </section>
 
@@ -343,7 +364,7 @@ export function AiClone() {
                   <Button variant="secondary" size="sm" icon={<Icon icon={Folder01Icon} size={14} />} onClick={() => send({ t: "open", target: { asset: site } }).catch(() => undefined)}>
                     {t("在 Captae 里查看")}
                   </Button>
-                  <Button size="sm" className="cp-pill" icon={<Icon icon={SquareArrowUpRight02Icon} size={14} />} onClick={() => window.open(`${base}/__captae/project/`, "_blank", "noopener")}>
+                  <Button size="sm" className="cp-pill" icon={<Icon icon={SquareArrowUpRight02Icon} size={14} />} onClick={() => replay && window.open(enterUrl(replay, "/__captae/project/"), "_blank", "noopener")}>
                     {t("打开工程")}
                   </Button>
                 </>

@@ -289,8 +289,22 @@ function native(type, payload = {}, timeout = 30000) {
   });
 }
 
+/** 存网页、复刻整站交完了，让 Captae 放进素材库。桌面端先回话、在后台挪文件（保存位置在另一块盘上时要复制，1 GB 的整站要好几分钟），
+ *  回 { pending } 时过一秒再问，直到给出素材编号；同一个会话问几次都行（web.rs 的 import_web_poll），不会因为等得久就当成失败。
+ *  launch：Captae 没开就打开它（复刻整站卡片上的「打开 Captae 并放进素材库」）。最多等 30 分钟 */
+async function webImport(session, kind, meta, launch = false) {
+  const t0 = Date.now();
+  for (let n = 0; ; n++) {
+    const first = launch && n === 0;
+    const r = await native('web-import', { session, kind, meta, launch: first }, first ? 45000 : 30000);
+    if (r && r.id) return r;
+    if (Date.now() - t0 > 30 * 60e3) throw hostError('TIMEOUT');
+    await new Promise(ok => setTimeout(ok, 1000));
+  }
+}
+
 /* 复刻整站：录制在后台跑（lib/clone.js），和插件宿主说话用上面的 native */
-const cloner = createCloner({ native });
+const cloner = createCloner({ native, webImport });
 
 /* 告诉桌面端是哪个浏览器连上来的（「浏览器插件」页显示用）；认不出的按 Chrome 算 */
 function browserName() {
@@ -737,7 +751,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'shot': return chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: 'jpeg', quality: 82 });
       // 存网页、复刻整站的文件交给 Captae：经宿主一块一块地写进暂存文件夹，最后一次 import 交给桌面端放进素材库（宿主一条消息最多 8 MB）
       case 'web-put': return native('web-put', { session: m.session, path: m.path, text: m.text, b64: m.b64, append: !!m.append }, 60000);
-      case 'web-import': return native('web-import', { session: m.session, kind: m.kind, meta: m.meta || {} }, 120000);
+      case 'web-import': return webImport(m.session, m.kind, m.meta || {});
+      // 存网页交给 Captae 没成、改存到下载文件夹：暂存的也删掉
+      case 'web-cancel': return native('web-cancel', { session: m.session }, 15000);
       // 复刻整站（lib/clone.js）：在录制窗口里录，进度和结果发回点开始的那个标签页的卡片
       case 'clone-start': {
         if (!sender.tab) throw new Error('no tab');
@@ -746,11 +762,14 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         return true;
       }
       case 'clone-stop': cloner.stop(m.how); return true;
+      // 录完了、放进素材库没成（Captae 中途退出了……）：卡片上的「打开 Captae 并放进素材库」「不要了」
+      case 'clone-retry': return cloner.retry(m.session);
+      case 'clone-discard': return cloner.discard(m.session);
       // 用 AI 复刻成可改的工程（popup/ai.html）：magpie 网关在哪、复刻过的网站、回放服务的地址、写工程、截工程的图
       case 'magpie': return native('magpie', {}, 5000);
       case 'web-sites': return native('web-sites', {}, 15000);
       case 'site-base': return native('web-open', { asset: m.id }, 30000);
-      case 'site-project': return native('site-project', { asset: m.id, clear: !!m.clear, files: m.files || [], copies: m.copies || [] }, 60000);
+      case 'site-project': return native('site-project', { asset: m.id, fresh: !!m.fresh, clear: !!m.clear, files: m.files || [], copies: m.copies || [] }, 60000);
       case 'ai-shot': return aiShot(m.url, m.width, sender.tab);
       case 'ai-open': {
         await chrome.tabs.create({ url: chrome.runtime.getURL('popup/ai.html') + (m.id ? `?asset=${encodeURIComponent(m.id)}` : ''), index: sender.tab ? sender.tab.index + 1 : undefined });
@@ -771,10 +790,12 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 });
 
 /* ---------------- 用 AI 复刻：截工程的整页图 ----------------
- * 开一个小窗口打开 AI 写的工程（回放服务的 /__captae/project/），用调试接口按录的时候的宽度截整页（最高 16000），截完关掉。
+ * 开一个小窗口打开 AI 写的工程（回放服务的入口地址，换好访问令牌的 cookie 再跳到 /__captae/project/），用调试接口按录的时候的宽度截整页（最高 16000），截完关掉。
  * 和录制一样要连调试接口（浏览器顶上会闪一下「正在调试」），所以复刻整站正在录的时候不截。 */
 async function aiShot(url, width, back) {
-  if (!/^http:\/\/127\.0\.0\.1:\d+\/__captae\/project\//.test(url || '')) throw new Error('bad url');
+  let to = '';
+  try { const x = new URL(url); if (x.origin.startsWith('http://127.0.0.1:') && x.pathname === '/__captae/enter') to = x.searchParams.get('to') || ''; } catch { /* 不是网址 */ }
+  if (!/^\/__captae\/project\//.test(to)) throw new Error('bad url');
   if (cloner.busy()) throw new Error(tr('已经在复刻一个网站了，等它录完再开始新的。'));
   const w = Math.max(320, Math.min(2560, Math.round(width) || 1280));
   const win = await chrome.windows.create({ url: 'about:blank', focused: true, type: 'normal', width: Math.min(w + 16, 1600), height: 900 })

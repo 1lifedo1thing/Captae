@@ -2410,18 +2410,24 @@ svg { display: block; flex: none; }
     }
     return out.length ? out : [''];
   }
-  /** 文件交给 Captae：经插件宿主一块一块地写进暂存文件夹（宿主一条消息最多 8 MB），最后让桌面端放进素材库。
-   *  parts：[{ path, text } | { path, dataUrl }]，返回 { id }（素材库里的编号） */
+  /** 文件交给 Captae：经插件宿主一块一块地写进暂存文件夹（宿主一条消息最多 8 MB），最后让桌面端放进素材库（后台等它挪完）。
+   *  parts：[{ path, text } | { path, dataUrl }]，返回 { id }（素材库里的编号）。没交成（调用方改存到下载文件夹）时暂存的也删掉 */
   async function toCaptae(kind, meta, parts) {
     const session = crypto.randomUUID();
-    await putParts(session, parts);
-    return send({ t: 'web-import', session, kind, meta });
+    try {
+      await putParts(session, parts);
+      return await send({ t: 'web-import', session, kind, meta });
+    } catch (e) {
+      send({ t: 'web-cancel', session }).catch(() => {});
+      throw e;
+    }
   }
   async function putParts(session, parts) {
     for (const p of parts) {
       if (p.text != null) {
-        const cs = chunks(p.text, 1e6);   // 一个汉字在 UTF-8 里 3 个字节，宿主一条最多 8 MB
-        for (let i = 0; i < cs.length; i++) await send({ t: 'web-put', session, path: p.path, text: cs[i], append: i > 0 });
+        // 一个汉字在 UTF-8 里 3 个字节，宿主一条最多 8 MB；不在代理对中间切开，每块再去掉孤立的代理项
+        const cs = chunks(p.text, 1e6);
+        for (let i = 0; i < cs.length; i++) await send({ t: 'web-put', session, path: p.path, text: cs[i].toWellFormed(), append: i > 0 });
       } else {
         const b64 = p.dataUrl.slice(p.dataUrl.indexOf(',') + 1);
         for (let i = 0, k = 0; i < b64.length || k === 0; i += 6e6, k++) await send({ t: 'web-put', session, path: p.path, b64: b64.slice(i, i + 6e6), append: k > 0 });
@@ -2440,7 +2446,7 @@ svg { display: block; flex: none; }
     if (pageBusy) return;
     pageBusy = true;
     // 用标签页上的标题：og:title 常常只写一截（anthropic.com 是「Home」，标签页上是「Home \ Anthropic」）
-    const title = (document.title || '').replace(/\s+/g, ' ').trim() || pageTitle();
+    const title = ((document.title || '').replace(/\s+/g, ' ').trim() || pageTitle()).toWellFormed();
     const conn = await send({ t: 'conn' }).catch(() => null);
     const toLib = conn && conn.conn === 'ok';
     const thumb = toLib ? await shotNow() : '';
@@ -2567,6 +2573,8 @@ svg { display: block; flex: none; }
     }
     if (el) el._busy = false;
     if (m.t === 'clone-cancelled') { if (el) dockOut(el); return; }
+    // 录完了、放进素材库没成：录到的留着，给重试
+    if (m.t === 'clone-failed' && m.retry) return cloneKept(m, el);
     if (m.t === 'clone-failed') { if (el) dockOut(el); problem(Object.assign(new Error(m.e || tr('没复刻成')), { code: m.code })); return; }
     if (!el) { el = cloneEl = card(); dockIn(el); }
     const openB = btn(tr('打开'), async () => {
@@ -2587,6 +2595,41 @@ svg { display: block; flex: none; }
       foot.prepend(btn(tr('用 AI 复刻…'), () => { dockOut(el); send({ t: 'ai-open', id: m.id }).catch(e => problem(e)); }, { ico: icon('ai', 14), label: tr('用 AI 把它重写成可改的 HTML / CSS 工程（经这台电脑上的 magpie）') }));
     }, () => {});
   }
+  /** 录完了、放进素材库没成（录的几分钟里 Captae 退出了、更新重启了，连不上宿主……）：录到的留在暂存里（一天内），
+   *  「打开 Captae 并放进素材库」重交一次（Captae 没开就打开它），「不要了」删掉暂存 */
+  function cloneKept(m, el) {
+    if (!el) { el = cloneEl = card(); dockIn(el); }
+    el._busy = false;
+    const why = h('span', { text: keptWhy(m) });
+    const go = btn(tr('打开 Captae 并放进素材库'), async () => {
+      go.disabled = drop.disabled = true;
+      go.replaceChildren(spinner(), tr('正在放进素材库…'));
+      el._busy = true;
+      try {
+        const v = await send({ t: 'clone-retry', session: m.retry });
+        cloneUpdate({ t: 'clone-done', ...v });
+      } catch (e) {
+        el._busy = false;
+        go.disabled = drop.disabled = false;
+        go.textContent = tr('再试一次');
+        why.textContent = keptWhy({ e: e.message, code: e.code });
+      }
+    }, { primary: true });
+    const drop = btn(tr('不要了'), () => { send({ t: 'clone-discard', session: m.retry }).catch(() => {}); dockOut(el); });
+    el.replaceChildren(
+      topBar(tr('还没放进素材库'), { mark: icon('alert', 18), tone: 'warn', onX: () => dockOut(el) }).el,
+      mediaRow(cloneTitle(), host(location.href), pageImg(), 'doc').el,
+      note('warn', 'alert', why, h('small', { text: tr('录到的 {n} 页、{files} 个文件（{size}）先留在 Captae 的暂存文件夹里，一天内都能放进素材库。', { n: m.pages || 1, files: m.files || 0, size: sizeOf(m.bytes || 0) }) })),
+      h('div', { class: 'cx-foot' }, drop, go));
+    focusIfKey(go);
+  }
+  function keptWhy(m) {
+    const c = m.code || m.e || '';
+    if (/APP_NOT_RUNNING|HOST_GONE/.test(c)) return tr('Captae 在录的时候关掉了。');
+    if (/HOST_MISSING|HOST_BROKEN/.test(c)) return tr('连不上 Captae。');
+    if (/TIMEOUT/.test(c)) return tr('Captae 很久没把它放进素材库。');
+    return m.e || tr('出了点问题');
+  }
   /** 录制窗口里：这一页的定格版（lib/snapshot.js，已经滚过一遍了，不再滚）和网页大纲（lib/outline.js，AI 复刻用），写进后台给的暂存文件夹 */
   async function snapForClone(m) {
     // 大纲先做：定格版要取文件、等得久，网页上的动画会接着变
@@ -2594,7 +2637,7 @@ svg { display: block; flex: none; }
     if (m.outline) {
       try {
         const O = await lib('outline');
-        await putParts(m.session, [{ path: m.outline, text: JSON.stringify(O.outline()) }]);
+        await putParts(m.session, [{ path: m.outline, text: JSON.stringify(O.outline(), (k, x) => (typeof x === 'string' ? x.toWellFormed() : x)) }]);
         outlined = true;
       } catch { /* 这一页没有大纲 */ }
     }
