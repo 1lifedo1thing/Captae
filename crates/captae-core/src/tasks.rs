@@ -211,7 +211,9 @@ impl Reporter {
 
     fn update(&self, p: f64, note: Option<(String, Option<u64>)>) {
         let mut last = self.last.lock().unwrap();
-        if last.elapsed().as_millis() < 150 && p < 1.0 {
+        // 说明换了（「正在下载字幕…」→「正在翻译字幕…」）马上报，不和进度一起限频，免得界面一直停在上一句
+        let new_note = note.as_ref().is_some_and(|(n, _)| self.status.lock().unwrap().note.as_deref() != Some(n.as_str()));
+        if last.elapsed().as_millis() < 150 && p < 1.0 && !new_note {
             return;
         }
         *last = std::time::Instant::now();

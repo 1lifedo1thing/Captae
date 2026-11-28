@@ -4,7 +4,7 @@
 use super::{Ctx, MediaInfo, Output, SpeedMeter};
 use crate::tools::Tool;
 use crate::tr;
-use crate::util::{mb, safe_name};
+use crate::util::mb;
 use anyhow::Result;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -46,7 +46,8 @@ pub fn filename_from(url: &str, disposition: Option<&str>, content_type: Option<
         if let Some(c) = CD.captures(d) {
             let raw = c.get(1).unwrap().as_str();
             let dec = url::form_urlencoded::parse(format!("x={raw}").as_bytes()).next().map(|(_, v)| v.to_string()).unwrap_or(raw.to_string());
-            return safe_name(&dec);
+            // 网站给的文件名带扩展名：太长时截前面那段、留住扩展名
+            return crate::util::safe_file_name(&dec);
         }
     }
     let from_path = url::Url::parse(url)
@@ -55,7 +56,7 @@ pub fn filename_from(url: &str, disposition: Option<&str>, content_type: Option<
         .map(|s| url::form_urlencoded::parse(format!("x={s}").as_bytes()).next().map(|(_, v)| v.to_string()).unwrap_or(s))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "download".into());
-    let mut name = safe_name(&from_path);
+    let mut name = crate::util::safe_file_name(&from_path);
     if !name.contains('.') {
         if let Some(ext) = content_type.and_then(ext_for_type) {
             name.push('.');
