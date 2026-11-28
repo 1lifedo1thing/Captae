@@ -1,6 +1,6 @@
 # Captae 交接文档
 
-2026-11-24 第三轮交接（含收尾修补和最后一轮，版本 0.2.0），2026-11-26 补了公开发布前的改动。下面是真实状态：做了什么、怎么构建和测试、测到什么程度、还有什么没做。
+2026-11-24 第三轮交接（含收尾修补和最后一轮，版本 0.2.0），2026-11-26 补了公开发布前的改动。2026-11-28 发了 0.3.0（见下面「公开发布」）。下面是真实状态：做了什么、怎么构建和测试、测到什么程度、还有什么没做。
 设计和架构看 `docs/DESIGN.md`，界面规范看 `docs/design/README.md`，动效看 `docs/MOTION.md`，多语言看 `docs/I18N.md`，许可证看 `docs/LICENSING.md` 和 `THIRD_PARTY_NOTICES.md`。
 
 ## 现在是什么
@@ -318,6 +318,10 @@ scripts/render-dmg-background.sh              # 改了安装包窗口的背景�
 - 用真账号在登录窗口里登录 YouTube、B 站、X 只能维护者自己做，还没做（见上面「给真人测试版之前要请人做的」）。
 - 2026-11-27 发布了 v0.2.0：https://github.com/sol1560/Captae/releases/tag/v0.2.0 （dmg、Windows 安装程序、deb、AppImage、4 个 GPL 源码包、SHA256SUMS.txt）。
   三个平台的检查脚本都通过（Windows 两条提醒是没签名）；CI 通过。
+- 2026-11-28 发布了 v0.3.0：https://github.com/sol1560/Captae/releases/tag/v0.3.0 （dmg、Windows 安装程序、deb、AppImage，四个平台的应用内更新包和 `.sig`、`latest.json`，
+  4 个 GPL 源码包（附带程序版本没变，沿用 0.2.0 的）、SHA256SUMS.txt）。这一版合进了原生下载按钮、存网页和复刻整站、素材库分类、应用内更新，各自发版前独立审查过、问题修完；
+  三个平台的检查脚本都通过（Windows 两条提醒是没签名），CI 通过，`release-sign-updates.sh` 先 `--no-upload` 演练再上传。发版过程记在维护者本机 `work/release-0.3.0/PLAN.md`。
+  0.3.0 是第一个带应用内更新的版本：0.2.0 的用户要手动装一次，从 0.3.0 起靠 `keys/updater.key` 签的更新包自己更新（钥匙丢了就再也发不出能装上的更新）。
 - 以后在本地分支 `public-main` 上开发（跟踪公开仓库的 `main`）。旧历史在本地 `round3` 等分支和远端 `archive`（`Captae-archive`），不要推到公开仓库。
 - 发新版：改四处版本号 → macOS 用 `scripts/build-release.sh`（也打出应用内更新用的 `.app.tar.gz` 和签名）→ 推标签、建草稿 Release 传 dmg 和源码包 → 手动运行 `release-winlinux.yml`（填标签、勾上传）
   → `scripts/release-sign-updates.sh <标签>`（签 Windows / Linux 的更新签名、生成 `latest.json`、补 `SHA256SUMS.txt`，见 DESIGN 15.6）→ 发布。点「发布」那一刻，装着 0.3.0 以后版本的用户就会收到更新。
