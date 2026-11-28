@@ -21,8 +21,13 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-/// 正式的更新地址（tauri.conf.json 的 plugins.updater.endpoints 也是它）。用测试数据目录跑的程序不查这个地址，免得把正式版装到测试版头上
-const PROD_ENDPOINT: &str = "https://github.com/sol1560/Captae/releases/latest/download/latest.json";
+/// 更新地址是不是 GitHub 上的正式地址（tauri.conf.json 的 plugins.updater.endpoints；测试包换成本机的 http 地址）。
+/// 用测试数据目录跑的程序不查正式地址，免得把正式版装到测试版头上。
+/// 这里只看开头，不把完整的正式地址写进程序：三个平台的打包检查在程序里搜这串地址，确认编进去的更新地址是正式的；
+/// 原来这里有一个写着完整地址的常量，测试包里也搜得到，检查就跟着说「是正式地址」（Devin 的 Windows B1 / B2）
+fn official_endpoint(u: &str) -> bool {
+    u.starts_with("https://github.com/")
+}
 const DAY_MS: i64 = 24 * 3600 * 1000;
 /// 同一个版本连着失败这么多次，就不再自动下载、退出时也不再自动装
 const MAX_FAILS: u32 = 3;
@@ -40,9 +45,30 @@ struct Saved {
     last_run: Option<String>,
     /// 下载好、验过签的更新包
     ready: Option<Ready>,
-    /// 点「重新打开」装更新那一刻正在下载、排队的任务。Captae 重新打开时下到一半的任务会恢复成「暂停」（queue.rs 的 restore，平时退出再打开就是这样），
-    /// 这几个在新版打开后自动继续：确认弹窗说的是「重新打开后会接着下」。退出时装的不记（用户自己退出的，照平时一样暂停着）
-    resume: Vec<u64>,
+}
+
+/// 装的时候出的错
+#[derive(Debug)]
+enum InstallError {
+    /// 用户在系统的密码框里点了「取消」：不装，不算这个版本的失败（现在只有 deb 认得出来，见 deb::install）
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Cancelled,
+    Failed(String),
+}
+
+impl From<String> for InstallError {
+    fn from(e: String) -> Self {
+        InstallError::Failed(e)
+    }
+}
+
+impl InstallError {
+    fn text(&self) -> String {
+        match self {
+            InstallError::Cancelled => tr!("取消了输入密码"),
+            InstallError::Failed(e) => e.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,7 +202,7 @@ fn app_bundle(exe: &Path) -> Option<PathBuf> {
 /// 装不了的原因，和装的时候要不要输管理员密码
 fn blocked_reason(app: &AppHandle, kind: &'static str) -> (Option<&'static str>, bool) {
     // 测试数据目录 + 正式地址：不查（测试版的标识不同，装上去就把测试版换成了正式版）。测试用的程序在编译配置里换成本机的地址
-    if std::env::var_os("CAPTAE_HOME").is_some() && endpoints(app).iter().any(|u| u == PROD_ENDPOINT) {
+    if std::env::var_os("CAPTAE_HOME").is_some() && endpoints(app).iter().any(|u| official_endpoint(u)) {
         return (Some("test"), false);
     }
     let Ok(exe) = std::env::current_exe() else { return (Some("unsupported"), false) };
@@ -332,10 +358,13 @@ pub fn init(app: &AppHandle, data: &Path) {
         tracing::info!("Captae 已从 {} 更新到 {cur}", updated_from.as_deref().unwrap_or(""));
     }
     saved.last_run = Some(cur.clone());
-    // 点「重新打开」装更新之前正在下载的任务：真的更新过了才接着下（没装成、或者版本没变就当普通的重新打开，照旧暂停着）
-    let resume = std::mem::take(&mut saved.resume);
-    if updated_from.is_some() {
-        resume_jobs(app, &resume);
+    // 点「重新打开」装更新之前停下来的任务（核心库 hold_for_update 在 queue.json 里做了记号）：真的更新过了才接着下，
+    // 没装成、或者版本没变就当普通的重新打开，记号去掉、照旧暂停着
+    if let Some(a) = app.try_state::<crate::App>() {
+        let resumed = a.core.release_held(updated_from.is_some());
+        if !resumed.is_empty() {
+            tracing::info!("Captae 更新：更新前在下载的 {} 个任务接着下", resumed.len());
+        }
     }
     // 下好的包已经不比现在的新（装好了，或者用户自己装了新版）：删掉
     if saved.ready.as_ref().is_some_and(|r| !newer(&r.version, &cur) || !dir.join(&r.file).is_file()) {
@@ -369,26 +398,6 @@ pub fn init(app: &AppHandle, data: &Path) {
     app.manage(me);
     let h = app.clone();
     tauri::async_runtime::spawn(async move { daily(h).await });
-}
-
-/// 新版打开后，把更新前正在下载的任务接着下（只动现在还是「暂停」的：恢复时已经自动重读、或者在整理录到的直播的不用管）
-fn resume_jobs(app: &AppHandle, ids: &[u64]) {
-    let Some(a) = app.try_state::<crate::App>() else { return };
-    for &id in ids {
-        if a.core.job(id).is_some_and(|j| j.state == captae_core::JobState::Pause && !j.choose) {
-            match a.core.act(id, captae_core::JobAction::Resume) {
-                Ok(()) => tracing::info!("Captae 更新：更新前在下载的任务 {id} 接着下"),
-                Err(e) => tracing::warn!("Captae 更新：任务 {id} 没能接着下：{e}"),
-            }
-        }
-    }
-}
-
-/// 点「重新打开」装更新之前：记下正在下载、排队的任务（录直播的不算，它们重新打开后整理录到的部分）
-fn remember_running(app: &AppHandle) -> Vec<u64> {
-    use captae_core::JobState;
-    let Some(a) = app.try_state::<crate::App>() else { return vec![] };
-    a.core.jobs().into_iter().filter(|j| matches!(j.state, JobState::Run | JobState::Queue) && j.rec.is_none() && !j.choose).map(|j| j.id).collect()
 }
 
 /// 打开 1 分钟后查一次，之后每 10 分钟看一眼离上次检查满没满 24 小时（电脑睡眠醒来也能赶上）
@@ -655,7 +664,7 @@ async fn download_update(app: &AppHandle, up: Update) -> Status {
 
 /// 装下好的更新包。`restart`：装好以后重新打开（点了「重新打开」）；false：正常退出时装，装完不打开。
 /// Windows 上插件运行安装程序后直接结束进程（之前由 on_before_exit 收拾），这个函数不会返回
-fn install(app: &AppHandle, restart: bool) -> Result<String, String> {
+fn install(app: &AppHandle, restart: bool) -> Result<String, InstallError> {
     let u = app.try_state::<AppUpdate>().ok_or_else(|| tr!("这个版本的 Captae 不能自动更新"))?;
     let (r, path) = u.ready_path().ok_or_else(|| tr!("还没有下载好的新版本"))?;
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
@@ -667,10 +676,20 @@ fn install(app: &AppHandle, restart: bool) -> Result<String, String> {
     // 验签不对：包坏了或者被换过，删掉，下次重新下
     if let Err(e) = up.verify(&bytes) {
         u.drop_ready();
-        return Err(e.to_string());
+        return Err(e.to_string().into());
     }
     tracing::info!("Captae 更新：开始装 {}", r.version);
-    up.install(&bytes).map_err(|e| e.to_string())?;
+    // deb 自己装（用户在密码框里点了取消就不装，见 deb::install）；其余交给插件（插件装之前会再验一次签）
+    #[cfg(target_os = "linux")]
+    let own = u.inner.lock().unwrap().kind == "deb";
+    #[cfg(not(target_os = "linux"))]
+    let own = false;
+    if own {
+        #[cfg(target_os = "linux")]
+        deb::install(&bytes)?;
+    } else {
+        up.install(&bytes).map_err(|e| e.to_string())?;
+    }
     // 装好了：包删掉，状态里不再说「已下载好」（这次运行的还是旧版本，重新打开才是新的）
     u.drop_ready();
     Ok(r.version)
@@ -683,69 +702,269 @@ pub async fn restart(app: &AppHandle) -> Result<(), String> {
         return Err(tr!("正在检查或下载更新，稍等一下"));
     }
     let version = u.ready_path().map(|(r, _)| r.version);
-    // 装之前就记下来：Windows 上插件运行安装程序后直接结束进程，没有「装好以后」
-    {
-        let mut i = u.inner.lock().unwrap();
-        i.saved.resume = remember_running(app);
-        let s = i.saved.clone();
-        drop(i);
-        u.save(&s);
+    // 装之前先把正在下载、排队的任务停下来记成「暂停」、在 queue.json 里做上记号，新版打开后接着下（核心库的 hold_for_update，init 里接着下）。
+    // Windows 上插件运行安装程序后直接结束进程，没有「装好以后」；不先停下来，插件收拾时结束 aria2c 会被记成下载失败（Devin 的 Windows U4）
+    if let Some(a) = app.try_state::<crate::App>() {
+        let n = a.core.hold_for_update();
+        if n > 0 {
+            tracing::info!("Captae 更新：{n} 个任务先停下，新版打开后接着下");
+        }
     }
     u.set_state(app, "installing");
     let h = app.clone();
     // macOS 要输管理员密码时，插件把系统的密码框交给主线程弹，这里不能占着主线程
-    let res = tauri::async_runtime::spawn_blocking(move || install(&h, true)).await.map_err(|e| e.to_string()).and_then(|r| r);
+    let res = tauri::async_runtime::spawn_blocking(move || install(&h, true)).await.map_err(|e| InstallError::Failed(e.to_string())).and_then(|r| r);
     match res {
         Ok(v) => {
             tracing::info!("Captae 更新：{v} 装好了，重新打开");
-            // 测试数据目录：自己重新打开，带着 CAPTAE_HOME 这些环境变量（见 relaunch_keeping_env）
+            // 测试数据目录：自己重新打开，带着 CAPTAE_HOME 这些环境变量（见 relaunch_after_exit）
             #[cfg(unix)]
             if std::env::var_os("CAPTAE_HOME").is_some() {
-                return relaunch_keeping_env(app, &u.data);
+                // Linux 的 AppImage：要重新打开的是 .AppImage 文件本身（current_exe 在每次启动都换地方的临时挂载点里）
+                let exe = match std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
+                    Some(p) => p,
+                    None => std::env::current_exe().map_err(|e| e.to_string())?,
+                };
+                let mut cmd = vec![exe.into_os_string()];
+                cmd.extend(std::env::args_os().skip(1));
+                tracing::info!("测试数据目录：自己重新打开（带着环境变量）");
+                return relaunch_after_exit(app, &u.data, cmd);
+            }
+            // macOS：经 LaunchServices 打开、到前台（见 relaunch_after_exit）
+            #[cfg(target_os = "macos")]
+            if let Some(bundle) = std::env::current_exe().ok().as_deref().and_then(app_bundle) {
+                let mut cmd = vec!["/usr/bin/open".into(), "-n".into(), bundle.into_os_string()];
+                let args: Vec<_> = std::env::args_os().skip(1).collect();
+                if !args.is_empty() {
+                    cmd.push("--args".into());
+                    cmd.extend(args);
+                }
+                return relaunch_after_exit(app, &u.data, cmd);
             }
             app.restart();
         }
         Err(e) => {
-            // 没装成：任务还在这个进程里接着下，记下的不要了
-            u.inner.lock().unwrap().saved.resume.clear();
+            // 没装成：停下来的任务在这个进程里接着下
+            if let Some(a) = app.try_state::<crate::App>() {
+                a.core.release_held(true);
+            }
             let back = if u.ready_path().is_some() { "ready" } else { "available" };
-            u.fail(app, "install", version.as_deref(), &e, back);
+            // 用户在密码框里点了取消：不算这个版本的失败（不影响自动下载），设置里照样说「上次没装成：取消了输入密码」
+            let counted = if matches!(e, InstallError::Cancelled) { None } else { version.as_deref() };
+            let msg = e.text();
+            u.fail(app, "install", counted, &msg, back);
             u.busy.store(false, Ordering::SeqCst);
-            Err(e)
+            Err(msg)
         }
     }
 }
 
-/// 设了 CAPTAE_HOME（测试数据目录）时装好以后的重新打开。Tauri 的 restart 在 macOS 上经 LaunchServices（`open -n -g`）重新打开，
-/// 新进程拿不到 CAPTAE_HOME：测试版会去读写正式的数据目录、改浏览器里插件宿主的登记（docs/DESIGN.md 第 11 节）。
-/// 所以自己起：新进程要等这个进程退干净（单实例插件的锁还在时，新进程会把自己交给这个进程然后退出），
-/// 交给一个 sh 等这个进程号没了再 exec，参数原样（--background 这些），报错输出写进 `<数据目录>/relaunch.log`
+/// 装好以后自己重新打开，不用 Tauri 的 `restart`：交给一个 sh 等这个进程号没了再 exec `cmd`（单实例插件的锁还在时，新进程会把自己交给这个进程然后退出），
+/// 报错输出写进 `<数据目录>/relaunch.log`。两种情况：
+/// - 设了 CAPTAE_HOME（测试数据目录）：直接运行程序，环境变量、参数原样。Tauri 的 restart 在 macOS 上经 LaunchServices 重新打开，
+///   新进程拿不到 CAPTAE_HOME，测试版会去读写正式的数据目录、改浏览器里插件宿主的登记（docs/DESIGN.md 第 11 节）。
+/// - macOS 正式版：`open -n Captae.app`。Tauri 的 restart 用 `open -n -g`（-g：不到前台），新窗口出来却在访达后面；
+///   新进程自己去抢前台也不行（macOS 14 起 `activateIgnoringOtherApps` 不再能从别的程序手里抢，Devin 的 macOS M2）。
+///   不带 -g 时由 LaunchServices 打开并放到前台，和在访达里双击一样
 #[cfg(unix)]
-fn relaunch_keeping_env(app: &AppHandle, data: &Path) -> Result<(), String> {
+fn relaunch_after_exit(app: &AppHandle, data: &Path, cmd: Vec<std::ffi::OsString>) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    // Linux 的 AppImage：要重新打开的是 .AppImage 文件本身（current_exe 在每次启动都换地方的临时挂载点里）
-    let exe = match std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
-        Some(p) => p,
-        None => std::env::current_exe().map_err(|e| e.to_string())?,
-    };
     let log = std::fs::File::create(data.join("relaunch.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
     Command::new("/bin/sh")
         .arg("-c")
         .arg(r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; shift; exec "$@""#)
         .arg("sh")
         .arg(std::process::id().to_string())
-        .arg(&exe)
-        .args(std::env::args_os().skip(1))
+        .args(&cmd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log)
         .process_group(0)
         .spawn()
         .map_err(|e| e.to_string())?;
-    tracing::info!("测试数据目录：自己重新打开 {}（带着环境变量）", exe.display());
+    tracing::info!("Captae 更新：退出以后重新打开：{}", cmd.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join(" "));
     app.exit(0);
     Ok(())
+}
+
+/// Linux 的 deb：自己用 pkexec 装，不交给更新插件。插件在 pkexec 失败（包括用户在系统的认证窗口里点了「取消」）以后，
+/// 还会再弹 zenity / kdialog 的密码框，那个也取消了就直接 `sudo dpkg -i`：sudo 不要密码的电脑上，用户取消了照样装上（Devin 的 Linux D4）。
+/// 这里用户取消就不装，Captae 不关，设置里说「上次没装成：取消了输入密码」。
+/// - pkexec：系统的认证窗口（polkit）。退出码 126 是用户关掉了认证窗口；127 是没能认证（没有在运行的认证代理，常见于精简桌面、远程桌面；
+///   或者密码输错的次数用完了），这时退回 zenity / kdialog 问密码、交给 `sudo -S`。
+/// - zenity / kdialog 点了取消（退出码 1）也是不装；两个都没有、都弹不出来就算失败。不退回不问密码的 sudo
+#[cfg(target_os = "linux")]
+mod deb {
+    use super::InstallError;
+    use captae_core::tr;
+    use std::process::{Command, Output, Stdio};
+
+    pub fn install(bytes: &[u8]) -> Result<(), InstallError> {
+        let dir = tempfile::Builder::new().prefix("captae-update").tempdir().map_err(|e| e.to_string())?;
+        let pkg = dir.path().join("Captae.deb");
+        std::fs::write(&pkg, bytes).map_err(|e| e.to_string())?;
+        let mut why = None;
+        if captae_core::tools::which("pkexec").is_some() {
+            match Command::new("pkexec").arg("dpkg").arg("-i").arg(&pkg).stdin(Stdio::null()).output() {
+                Ok(o) if o.status.success() => return Ok(()),
+                Ok(o) if o.status.code() == Some(126) => return Err(InstallError::Cancelled),
+                Ok(o) if o.status.code() == Some(127) => {
+                    tracing::info!("Captae 更新：pkexec 没能认证（{}），改用密码框", tail(&o));
+                    why = Some(tail(&o));
+                }
+                // 认证过了、dpkg 自己出错
+                Ok(o) => return Err(InstallError::Failed(tail(&o))),
+                Err(e) => tracing::warn!("Captae 更新：pkexec 没运行起来：{e}"),
+            }
+        }
+        let password = match ask_password() {
+            Ask::Password(p) => p,
+            Ask::Cancelled => return Err(InstallError::Cancelled),
+            Ask::Unavailable => return Err(InstallError::Failed(why.unwrap_or_else(|| tr!("没能弹出输入密码的窗口")))),
+        };
+        let mut child = Command::new("sudo")
+            .args(["-S", "-p", "", "dpkg", "-i"])
+            .arg(&pkg)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            let _ = writeln!(stdin, "{password}");
+        }
+        let o = child.wait_with_output().map_err(|e| e.to_string())?;
+        if o.status.success() {
+            Ok(())
+        } else {
+            Err(InstallError::Failed(tail(&o)))
+        }
+    }
+
+    enum Ask {
+        Password(String),
+        Cancelled,
+        Unavailable,
+    }
+
+    /// zenity，没有就 kdialog。点了取消（退出码 1）算取消；没装、弹不出来（没有图形界面等）换下一个
+    fn ask_password() -> Ask {
+        let text = tr!("输入密码来安装 Captae 的更新");
+        let tries: [(&str, Vec<String>); 2] = [
+            ("zenity", vec!["--password".into(), format!("--title={text}")]),
+            ("kdialog", vec!["--title".into(), "Captae".into(), "--password".into(), text.clone()]),
+        ];
+        for (prog, args) in tries {
+            if captae_core::tools::which(prog).is_none() {
+                continue;
+            }
+            match Command::new(prog).args(&args).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+                Ok(o) if o.status.success() => {
+                    let p = String::from_utf8_lossy(&o.stdout);
+                    return Ask::Password(p.trim_end_matches(['\r', '\n']).to_string());
+                }
+                Ok(o) if o.status.code() == Some(1) => return Ask::Cancelled,
+                _ => continue,
+            }
+        }
+        Ask::Unavailable
+    }
+
+    /// 出错时给人看的：stderr（没有就 stdout）最后几行，都没有就是退出码
+    fn tail(o: &Output) -> String {
+        let pick = if o.stderr.iter().any(|b| !b.is_ascii_whitespace()) { &o.stderr } else { &o.stdout };
+        let s = String::from_utf8_lossy(pick);
+        let lines: Vec<&str> = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let t = lines[lines.len().saturating_sub(3)..].join(" / ");
+        if t.is_empty() {
+            format!("exit {}", o.status.code().unwrap_or(-1))
+        } else {
+            t.chars().take(400).collect()
+        }
+    }
+
+    /// 用假的 pkexec / zenity / kdialog / sudo（放在一个临时目录里、PATH 只指向它）走一遍几种情况，核对取消就不装、不退回不问密码的 sudo。
+    /// 真机上 pkexec 的认证窗口要有 polkit 认证代理和登录会话，Devin 的虚拟机上起不来（D4b 做不了），这里按 pkexec 的退出码约定（126 关了认证窗口、127 没能认证）来测
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+
+        /// 假程序：把自己的名字、参数（和 stdin，给 sudo 的密码）记进 calls.log，再按 `body` 退出
+        fn fake(dir: &Path, name: &str, body: &str) {
+            let p = dir.join(name);
+            let log = dir.join("calls.log");
+            // 正文里用 $L 指 calls.log
+            std::fs::write(&p, format!("#!/bin/sh\nL='{}'\nprintf '%s %s\\n' {name} \"$*\" >> \"$L\"\n{body}\n", log.display())).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        /// PATH 是整个进程共用的：几个测试同时跑时一个一个来
+        static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        fn run(progs: &[(&str, &str)]) -> (Result<(), InstallError>, String) {
+            let _g = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = tempfile::tempdir().unwrap();
+            for (n, b) in progs {
+                fake(dir.path(), n, b);
+            }
+            let old = std::env::var_os("PATH");
+            std::env::set_var("PATH", dir.path());
+            let r = install(b"!<arch>\ndebian-binary");
+            match old {
+                Some(p) => std::env::set_var("PATH", p),
+                None => std::env::remove_var("PATH"),
+            }
+            (r, std::fs::read_to_string(dir.path().join("calls.log")).unwrap_or_default())
+        }
+
+        #[test]
+        fn cancel_never_installs() {
+            // 系统认证窗口点了取消（126）：不再弹别的框，不装
+            let (r, calls) = run(&[("pkexec", "exit 126"), ("kdialog", "echo pw"), ("sudo", "exit 0")]);
+            assert!(matches!(r, Err(InstallError::Cancelled)), "{r:?}");
+            assert!(calls.starts_with("pkexec dpkg -i ") && !calls.contains("kdialog") && !calls.contains("sudo"), "{calls}");
+
+            // 没能认证（127，没有认证代理）→ kdialog 点取消（1）：不装，不碰 sudo（原来插件会接着 `sudo dpkg -i`，sudo 不要密码时照样装上）
+            let (r, calls) = run(&[("pkexec", "echo 'Error creating textual authentication agent' >&2; exit 127"), ("kdialog", "exit 1"), ("sudo", "exit 0")]);
+            assert!(matches!(r, Err(InstallError::Cancelled)), "{r:?}");
+            assert!(calls.contains("kdialog") && !calls.contains("sudo"), "{calls}");
+
+            // 没有 pkexec，zenity 点取消
+            let (r, calls) = run(&[("zenity", "exit 1"), ("kdialog", "echo pw"), ("sudo", "exit 0")]);
+            assert!(matches!(r, Err(InstallError::Cancelled)), "{r:?}");
+            assert!(calls.contains("zenity") && !calls.contains("kdialog") && !calls.contains("sudo"), "{calls}");
+
+            // 127 以后一个密码框都弹不出来：算失败，也不退回 sudo
+            let (r, calls) = run(&[("pkexec", "echo 'No session for pid' >&2; exit 127"), ("sudo", "exit 0")]);
+            assert!(matches!(&r, Err(InstallError::Failed(e)) if e.contains("No session")), "{r:?}");
+            assert!(!calls.contains("sudo"), "{calls}");
+        }
+
+        #[test]
+        fn installs_with_password() {
+            // pkexec 认证过了、装好了
+            let (r, calls) = run(&[("pkexec", "exit 0"), ("kdialog", "echo pw")]);
+            assert!(r.is_ok(), "{r:?}");
+            assert!(!calls.contains("kdialog"), "{calls}");
+
+            // 认证过了、dpkg 自己出错：失败，带上 dpkg 的话
+            let (r, _) = run(&[("pkexec", "echo 'dpkg: error processing archive' >&2; exit 1")]);
+            assert!(matches!(&r, Err(InstallError::Failed(e)) if e.contains("dpkg: error")), "{r:?}");
+
+            // 127 → kdialog 输了密码 → sudo -S 从 stdin 读密码
+            let (r, calls) = run(&[("pkexec", "exit 127"), ("kdialog", "echo 'p w'"), ("sudo", "read pw; printf 'stdin %s\\n' \"$pw\" >> \"$L\"")]);
+            assert!(r.is_ok(), "{r:?}");
+            assert!(calls.contains("sudo -S -p  dpkg -i ") && calls.contains("stdin p w"), "{calls}");
+
+            // 密码不对（sudo 失败）：失败
+            let (r, _) = run(&[("pkexec", "exit 127"), ("zenity", "echo bad"), ("sudo", "echo 'Sorry, try again.' >&2; exit 1")]);
+            assert!(matches!(&r, Err(InstallError::Failed(e)) if e.contains("Sorry")), "{r:?}");
+        }
+    }
 }
 
 /// 正常退出时（`RunEvent::Exit`，已经收拾完）：有下好的新版、自动更新开着、不用输密码、不是关机，就装上（装完不打开）
@@ -763,6 +982,7 @@ pub fn on_exit(app: &AppHandle, quitting_on_signal: bool) {
         Ok(v) => tracing::info!("Captae 更新：退出时装好了 {v}，下次打开就是新版"),
         Err(e) => {
             // 退出流程里不发事件（窗口已经没了），只记下来，下次打开时设置里能看到
+            let e = e.text();
             tracing::warn!("Captae 更新：退出时没装成：{e}");
             let mut i = u.inner.lock().unwrap();
             i.saved.error = Some(Problem { step: "install".into(), message: e, at: now_ms() });
