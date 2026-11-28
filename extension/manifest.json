@@ -68,6 +68,7 @@
         "lib/zip.js",
         "lib/snapshot.js",
         "lib/outline.js",
+        "lib/subs.js",
         "lib/sites/*.js",
         "lib/i18n/*.json",
         "lib/ui.css",

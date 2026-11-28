@@ -368,5 +368,11 @@
   },
   "这条帖子": "This post",
   "没认出这是哪条帖子。打开这条帖子，在帖子页上再下。": "Couldn't tell which post this is. Open the post and download from the post page.",
-  "这条帖子里没找到图片。": "No images found in this post."
+  "这条帖子里没找到图片。": "No images found in this post.",
+  "没认出是哪一个视频": "Couldn't tell which video this is",
+  "这条帖子里有{n}个视频，Captae 分不出网页上的是哪一个，没有发给 AI。在 Captae 里选好要下的，下好以后从素材库发给 AI。": {
+    "one": "This post has {n} video, and Captae couldn't tell which one is on the page, so nothing was sent to AI. Choose what to download in Captae, then send it to AI from your Library once it's downloaded.",
+    "other": "This post has {n} videos, and Captae couldn't tell which one is on the page, so nothing was sent to AI. Choose what to download in Captae, then send it to AI from your Library once it's downloaded."
+  },
+  "视频还在切换，等它开始播放再点下载。": "The video is still changing. Wait until it starts playing, then download."
 }

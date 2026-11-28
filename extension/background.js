@@ -612,7 +612,8 @@ async function tabMedia(tabId) {
     || null;
 }
 
-async function share(tabId, itemId, url) {
+/* 发给 AI。item：多视频的帖子里只发第几个（content.js 比对过网页上的是哪一个），Captae 下载时带 --playlist-items */
+async function share(tabId, itemId, url, item) {
   const tab = await tabInfo(tabId);
   let target = url, title = tab.title;
   if (itemId) {
@@ -620,6 +621,7 @@ async function share(tabId, itemId, url) {
     if (it) { target = it.url; title = it.src === 'page' ? it.name : tab.title; }
   }
   const opts = { url: canonicalPage(target || tab.url), page_title: title, headers: tab.url ? { Referer: tab.url } : {} };
+  if (Number.isInteger(item) && item > 0) opts.playlist_item = item;
   // 带上这个网站的登录状态（和下载同一套取法、同一个开关，cookies 放在 opts 里）：Captae 交给按网址下载那一步，只用这一次
   const login = await withLogin(opts, tabId, tab, opts.url);
   const r = await native('share', { opts }).catch(withState(login));
@@ -716,7 +718,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       }
       case 'tab-media': return tabMedia(tabId);
       case 'jobs': return native('jobs', { ids: m.ids });
-      case 'share': return share(tabId, m.itemId, m.url);
+      case 'share': return share(tabId, m.itemId, m.url, m.item);
       case 'subs': return subs(tabId, m.url, m.code, m.title, m.translate);
       case 'task': return native('task', { task: m.id });
       case 'task-cancel': return native('task-cancel', { task: m.id });

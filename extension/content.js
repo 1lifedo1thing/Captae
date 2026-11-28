@@ -8,6 +8,7 @@
   window.__captae = true;
   const { icon, logo, ring, setRing, doneMark, h, mb, mbOf, speedOf, clock, host } = await import(chrome.runtime.getURL('lib/kit.js'));
   const { tr, tAny, N_, setLang, lang } = await import(chrome.runtime.getURL('lib/i18n.js'));
+  const { langBase, langCode } = await import(chrome.runtime.getURL('lib/subs.js'));
 
   /* ---------------- 外壳 ---------------- */
 
@@ -949,7 +950,7 @@
     { t: N_('整理好，放进剪贴板'), d: '', upto: 100 },
   ];
   let aiRun = null;
-  async function shareAI({ itemId, url, name, img, dur, check }) {
+  async function shareAI({ itemId, url, item, name, img, dur, check }) {
     endIntro();
     // 一次只准备一个：上一个还在跑就把它那张卡片抖到前面
     if (aiRun && !aiRun.over) {
@@ -996,19 +997,27 @@
     });
     paint(0);
     dockIn(el);
-    // 网页上的视频和这条帖子对不上（见 verify）：不发
-    if (check && !(await check)) {
-      run.over = true;
-      dockOut(el);
-      return noteCard(tr('没对上这条帖子'), tr('Captae 读到的视频和网页上的这个不是同一个，没有发给 AI。打开这条帖子再试。'), { tone: 'warn', ico: 'alert', ms: 5200 });
+    // 交出去之前比过（见 aiPick）：网页上的视频和这条帖子对不上、多视频的帖子认不出是哪一个，都不发
+    if (check) {
+      const c = await check;
+      if (run.over) return;
+      if (!c.ok) {
+        run.over = true;
+        dockOut(el);
+        if (c.why === 'multi') return noteCard(tr('没认出是哪一个视频'), tr('这条帖子里有{n}个视频，Captae 分不出网页上的是哪一个，没有发给 AI。在 Captae 里选好要下的，下好以后从素材库发给 AI。', { n: c.n }), { tone: 'warn', ico: 'alert', ms: 6500 });
+        return noteCard(tr('没对上这条帖子'), tr('Captae 读到的视频和网页上的这个不是同一个，没有发给 AI。打开这条帖子再试。'), { tone: 'warn', ico: 'alert', ms: 5200 });
+      }
+      // 多视频的帖子：只发对上的那一条（有自己地址的条目用它的地址，没有的按帖子地址 + 第几个）
+      if (c.url) { url = c.url; itemId = undefined; }
+      if (c.item) item = c.item;
     }
     if (run.over) return;
     try {
-      run.task = (await send({ t: 'share', itemId, url })).task;
+      run.task = (await send({ t: 'share', itemId, url, item })).task;
     } catch (e) {
       run.over = true;
       dockOut(el);
-      return problem(e, () => shareAI({ itemId, url, name, img, dur }));
+      return problem(e, () => shareAI({ itemId, url, item, name, img, dur }));
     }
     if (run.over) { send({ t: 'task-cancel', id: run.task }).catch(() => {}); return; }
     run.timer = setInterval(async () => {
@@ -1142,6 +1151,7 @@
   const noHash = u => String(u || '').split('#')[0];
 
   async function mediaOf(v) {
+    if (!v) return { kind: 'unknown', url: '', name: '', img: '', dur: '' };
     let item = null;
     try { item = await send({ t: 'tab-media' }); } catch { /* 后台不在 */ }
     const own = ownerOf(v);
@@ -1205,12 +1215,31 @@
     place();
   }
 
-  /** 把网页上的这个视频发给 AI：先认出是哪条帖子、交出去之前比一次（对不上不发，见 verify） */
-  async function aiFor(v) {
+  /** 把网页上的这个视频发给 AI：先认出是哪条帖子、交出去之前比一次（对不上不发，见 verify）。
+   *  多视频的帖子读回来是列表：认出是其中哪一个就只发它（playlist_item），认不出不发。原来比过以后还是交整条帖子，
+   *  Captae 里的下载任务停在「选条目」，发给 AI 一定失败，还留下一条任务。probe：菜单里已经读过的，不再读 */
+  async function aiFor(v, probe) {
     const m = await mediaOf(v);
     if (m.kind === 'unknown') return noteCard(tr('没认出这个视频属于哪条帖子'), tr('打开这条帖子，在帖子页上再发给 AI。'), { tone: 'warn', ico: 'alert', ms: 4200 });
-    const check = m.own && m.own.key ? send(m.item ? { t: 'probe', itemId: m.item.id } : { t: 'probe', url: m.url }).then(p => verify(m, p).state !== 'mismatch', () => true) : null;
+    // 认出了帖子就先读一次（读过的不再读）：网页上读不出编号时也要知道是不是多视频的帖子。不读就交出去的话，
+    // Captae 的素材库里已经有这条帖子的某一个视频时会直接拿它去发，可能是另一个
+    const have = probe || (m.item && m.item.probe) || null;
+    const check = have ? Promise.resolve(aiPick(m, have))
+      : m.own ? send(m.item ? { t: 'probe', itemId: m.item.id } : { t: 'probe', url: m.url }).then(p => aiPick(m, p), () => ({ ok: true }))
+      : null;
     shareAI({ ...(m.item ? { itemId: m.item.id } : { url: m.url }), name: m.name, img: m.img, dur: m.dur, check });
+  }
+  /** 读回来的信息 → 发不发、发哪一个：{ok, item?, url?, why?: 'mismatch' | 'multi', n?}。
+   *  没有站点模块、读不出编号的多视频帖子这里拦不住，Captae 那边读回列表时会取消、说明（share.rs） */
+  function aiPick(m, p) {
+    const c = verify(m, p);
+    if (c.state === 'mismatch') return { ok: false, why: 'mismatch' };
+    if (p && p.choose) {
+      const e = c.entry;
+      if (!e) return { ok: false, why: 'multi', n: (p.entries || []).length };
+      return e.item ? { ok: true, item: e.item } : e.url ? { ok: true, url: e.url } : { ok: false, why: 'multi', n: (p.entries || []).length };
+    }
+    return { ok: true };
   }
 
   /** 交出去之前比一次：下载引擎读这条帖子的地址拿回来的视频，是不是网页上的这一个（站点模块的 match 比编号或封面）。
@@ -1221,14 +1250,15 @@
     if (!o || !o.key || !p) return { state: 'unknown' };
     if (p.choose) {
       const es = p.entries || [];
-      const r = es.map(e => o.match(e.id, e.thumb));
+      const r = es.map(e => o.match(e.id, e.thumb, e.dur));
       const hits = es.filter((_, i) => r[i] === true);
       if (hits.length) return { state: 'ok', entry: hits.length === 1 ? hits[0] : hits.find(e => e.n === o.n) || hits[0] };
       // 条目都对不上、列表本身的编号对上了（Instagram 多张的帖子：列表的编号是帖子的短编号）：就是这条帖子，交给 Captae 选
       if (p.id != null && o.match(p.id, '') === true) return { state: 'ok' };
       return { state: r.every(x => x === null) ? 'unknown' : 'mismatch' };
     }
-    const r = o.match(p.id, p.thumbnail);
+    // 时长也交给站点模块：按网址认出来的（Instagram、Facebook 的 Reels）编号对上了还要时长对上
+    const r = o.match(p.id, p.thumbnail, p.duration);
     return { state: r === true ? 'ok' : r === false ? 'mismatch' : 'unknown' };
   }
 
@@ -1290,7 +1320,9 @@
       renderImages(mm, true);
       return;
     }
-    const m = await mediaOf(o.v);
+    // 按钮和视频一时对不准（TikTok 那一列跟着正中那一格换，往下滑到一半）：先重新扫一次，还对不准就当认不出
+    if (o.native && o.unsure) scanNative();
+    const m = o.native && o.unsure ? { kind: 'unknown', unsure: true, url: '', name: '', img: '', dur: '' } : await mediaOf(o.v);
     if (menu !== mm) return;
     mm.m = m;
     mm.probe = m.item && m.item.probe || null;
@@ -1337,7 +1369,7 @@
     const what = m.own && m.own.quoted ? tr('引用的帖子 · @{user}', { user: m.own.user }) : tr('这个视频');
     const head = [mm.probe && mm.probe.choose ? '' : what, m.dur].filter(Boolean).join(' · ');
     const chk = m.kind === 'page' && mm.probe ? verify(m, mm.probe) : null;
-    if (DEBUG) mm.v.dataset.captaeCheck = chk ? chk.state + (chk.entry ? ':' + chk.entry.n : '') : m.kind === 'unknown' ? 'unknown-post' : '';
+    if (DEBUG && mm.v) mm.v.dataset.captaeCheck = chk ? chk.state + (chk.entry ? ':' + chk.entry.n : '') : m.kind === 'unknown' ? (m.unsure ? 'unsure' : 'unknown-post') : '';
     if (mm.o.got) {
       const d = mm.o.got;
       kids.push(h('button', { class: 'cx-item got', attrs: { type: 'button', role: 'menuitem' }, data: { k: 'got' } },
@@ -1349,7 +1381,7 @@
     if (m.kind === 'unknown') {
       // 有站点模块的网站上认不出这个视频是哪条帖子的：不拿标签页的网址去下（多半是首页、搜索页，会下错）
       kids.unshift(h('div', { class: 'h' }, h('span', { class: 't', text: head })));
-      kids.push(warn(tr('没认出这个视频属于哪条帖子。打开这条帖子，在帖子页上再下。')));
+      kids.push(warn(m.unsure ? tr('视频还在切换，等它开始播放再点下载。') : tr('没认出这个视频属于哪条帖子。打开这条帖子，在帖子页上再下。')));
     } else if (chk && chk.state === 'mismatch') {
       kids.unshift(h('div', { class: 'h' }, h('span', { class: 't', text: head })));
       kids.push(warn(tr('没对上这条帖子：Captae 读到的视频和网页上的这个不是同一个。为了不下错，这里先不下载。')));
@@ -1388,7 +1420,10 @@
       }
     }
     if (mm.cover && !(mm.probe && mm.probe.choose) && m.kind !== 'unknown' && !(chk && chk.state === 'mismatch')) opts.push({ cover: mm.cover.url, label: tr('封面图'), size: mm.cover.w ? `${mm.cover.w}×${mm.cover.h}` : '', sep: true });
-    if (mm.o.native && m.kind !== 'unknown' && !(chk && chk.state === 'mismatch')) opts.push({ ai: true, label: tr('发给 AI'), size: '', sep: true });
+    // 「发给 AI」：一条帖子几个视频时，操作栏的按钮管整条帖子，不知道发哪一个，不给（每个视频上的浮动按钮组有，只发那一个）；
+    // 读回来是列表、又认不出是哪一个时也不给
+    const aiOk = !mm.o.multi && !(mm.probe && mm.probe.choose && !(chk && chk.entry));
+    if (mm.o.native && m.kind !== 'unknown' && !(chk && chk.state === 'mismatch') && aiOk) opts.push({ ai: true, label: tr('发给 AI'), size: '', sep: true });
     mm.opts = opts;
     opts.forEach((o, k) => {
       if (o.sep) kids.push(h('div', { class: 'cx-sep', attrs: { role: 'separator' } }));
@@ -1540,11 +1575,11 @@
    * 读清晰度时 Captae 顺便带回字幕列表（人工字幕全列，自动字幕只列原始语言；YouTube 机翻的语言常被 429 拦，不列）。
    * 先放 3 条：界面语言、视频原语言、英文，同一种语言人工的在前；其余收进「更多字幕（N 种）」，点开在同一个菜单里换成完整列表。
    * 设置里填了「AI 模型」时多一条「翻译成（界面语言）」：先下原语言的字幕再翻。界面语言已经有人工字幕时不给。 */
-  const langBase = c => String(c || '').split(/[-_]/)[0].toLowerCase();
-  /* 字幕的名字按界面语言写（浏览器自带的语言名，yt-dlp 给的是英文「Chinese (China)」）；认不出的用 yt-dlp 给的名字 */
+  /* 字幕的名字按界面语言写（浏览器自带的语言名，yt-dlp 给的是英文「Chinese (China)」）；认不出的用 yt-dlp 给的名字。
+   * 语言代码先去掉 -orig 和 B 站 AI 字幕的 ai-（lib/subs.js）：原来 ai-zh 显示成「ai（ZH）」；AI 字幕算自动生成，名字后面照样写「自动生成」 */
   let dn = null;
   const subName = t => {
-    const code = String(t.code || '').replace(/-orig$/, '');
+    const code = langCode(t.code);
     try {
       if (!dn || dn.lang !== lang()) dn = { lang: lang(), f: new Intl.DisplayNames([lang()], { type: 'language' }) };
       const n = dn.f.of(code);
@@ -1581,8 +1616,9 @@
     out.push(...(all ? order : subTop(order)).map(subItem));
     if (!all && order.length > 3) out.push({ more: true, label: tr('更多字幕（{n} 种）', { n: order.length - 3 }) });
     const ui = langBase(lang());
-    if (p.canTranslate && !list.some(t => !t.auto && langBase(t.code) === ui)) {
-      const from = order.find(t => p.lang && langBase(t.code) === langBase(p.lang)) || order[0];
+    const from = order.find(t => p.lang && langBase(t.code) === langBase(p.lang)) || order[0];
+    // 界面语言已经有人工字幕、或者要翻的那一条本来就是界面语言（只有中文的自动字幕、B 站的 AI 中文字幕）时不给
+    if (p.canTranslate && !list.some(t => !t.auto && langBase(t.code) === ui) && langBase(from.code) !== ui) {
       out.push({ track: from, translate: true, label: tr('翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）'), fmt: 'SRT', sub: tr('先下{name}，再用设置里的 AI 模型翻译', { name: subName(from) }) });
     }
     return out;
@@ -1648,8 +1684,9 @@
       try { st = await send({ t: 'task', id: task }); } catch { return; }
       if (over || !st) return;
       if (st.st === 'run') {
-        // pct 是 0–100（下好原文字幕是 30）
-        if (translate && st.pct >= 30) status.textContent = tr('正在翻译…');
+        // 任务自己说现在在做什么（Captae 按界面语言写好的「正在下载字幕…」「正在翻译字幕…」）；老版本 Captae 不说，照原来按进度猜（下好原文字幕是 30）
+        if (st.note) status.textContent = st.note;
+        else if (translate && st.pct >= 30) status.textContent = tr('正在翻译…');
         return;
       }
       over = true;
@@ -1693,7 +1730,7 @@
       closeMenu(byKey);
       if (!o) return;
       if (o.open) { window.open(o.open, '_blank', 'noopener'); return; }
-      if (o.ai) { aiFor(mm.v); return; }
+      if (o.ai) { aiFor(mm.v, mm.probe); return; }
       if (o.track) { startSubs(m, o.track, !!o.translate); return; }
       if (o.imgs) { saveImages(m, o.imgs); return; }
       if (o.cover) {
@@ -1759,7 +1796,11 @@
   /* 所有网站共用的部分；动效（docs/MOTION.md）：悬停颜色 120ms ease；图标换状态（下载 → 进度 → 下载过了）100ms，新图标 scale .5 + 4px 模糊进来（配方 c7），
    * 减少动效时只淡入、进度环的呼吸点停住。按钮一直在操作栏里，没有进场动画 */
   const NB_BASE = `
-:host { --accent: currentColor; }
+/* --ink-3：进度环的呼吸点（kit.js 的 ring）用它。浮动按钮组在 ui.css 里定义成灰色，这里的 Shadow DOM 里原来没有，退回成黑色，深色网页上看不见；
+ * 按钮的字色本来就照旁边的按钮（深色网页上是白的），点和底圈都跟着字色 */
+:host { --accent: currentColor; --ink-3: currentColor; }
+.cx-ring .bg { stroke: currentColor; stroke-opacity: 0.2; }
+.cx-ring .dot { fill: currentColor; }
 .b { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; transition: color 120ms ease, background-color 120ms ease; }
 .b .c { transition: background-color 120ms ease; }
@@ -1921,7 +1962,7 @@ svg { display: block; flex: none; }
       let nb = natives.get(s.bar);
       if (!nb) { nb = nbMake(s); natives.set(s.bar, nb); }
       nbPlace(nb, s);
-      Object.assign(nb, { s, v: s.videos[0] || null, multi: !!s.multi, align: s.align, side: s.side, image: !!s.image, noteBox: s.box || null });
+      Object.assign(nb, { s, v: s.videos[0] || null, multi: !!s.multi, unsure: !!s.unsure, align: s.align, side: s.side, image: !!s.image, noteBox: s.box || null });
       if (DEBUG) nb.host.dataset.captaeStyle = `${s.style}|${s.side || ''}|${s.align || ''}`;
       if (!s.multi) for (const v of s.videos) cov.add(v);
       nbTheme(nb, s);

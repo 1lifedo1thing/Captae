@@ -371,5 +371,11 @@
   },
   "这条帖子": "Esta publicación",
   "没认出这是哪条帖子。打开这条帖子，在帖子页上再下。": "No se sabe qué publicación es. Abre la publicación y descárgala desde su página.",
-  "这条帖子里没找到图片。": "No se encontraron imágenes en esta publicación."
+  "这条帖子里没找到图片。": "No se encontraron imágenes en esta publicación.",
+  "没认出是哪一个视频": "No se sabe qué vídeo es",
+  "这条帖子里有{n}个视频，Captae 分不出网页上的是哪一个，没有发给 AI。在 Captae 里选好要下的，下好以后从素材库发给 AI。": {
+    "one": "Esta publicación tiene {n} vídeo y Captae no pudo saber cuál es el de la página, así que no se envió nada a la IA. Elige qué descargar en Captae y, cuando termine, envíalo a la IA desde la Biblioteca.",
+    "other": "Esta publicación tiene {n} vídeos y Captae no pudo saber cuál es el de la página, así que no se envió nada a la IA. Elige qué descargar en Captae y, cuando termine, envíalo a la IA desde la Biblioteca."
+  },
+  "视频还在切换，等它开始播放再点下载。": "El vídeo aún está cambiando. Espera a que empiece a reproducirse y luego descárgalo."
 }
