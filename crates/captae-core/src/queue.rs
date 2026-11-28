@@ -2056,7 +2056,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn youtube_403_retries_with_other_clients() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let calls = dir.path().join("calls.txt");
         let out = dir.path().join("out");
@@ -2064,16 +2063,14 @@ mod tests {
         let fake = dir.path().join("yt-dlp");
         let info = r#"{"id":"jNQXAC9IVRw","title":"Me at the zoo","duration":19,"ext":"mp4","extractor_key":"Youtube","width":320,"height":240,"formats":[{"format_id":"18","url":"https://rr1.googlevideo.com/videoplayback","ext":"mp4","vcodec":"avc1","acodec":"mp4a","width":320,"height":240}]}"#;
         // 假的 yt-dlp：读取照常给信息；下载时没带 player_client 就报 403，带了就「下好」一个文件
-        std::fs::write(
+        crate::tools::testkit::write_script(
             &fake,
-            format!(
+            &format!(
                 "#!/bin/sh\necho \"$*\" >> '{c}'\nfor a; do if [ \"$a\" = \"-J\" ]; then echo '{info}'; exit 0; fi; done\ncase \"$*\" in\n  *player_client=*) printf x > '{f}'; echo 'CAPTAE|F|{f}'; exit 0;;\nesac\necho 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2\nexit 1\n",
                 c = calls.display(),
                 f = file.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let paths = Paths::portable(&dir.path().join("home"));
         paths.ensure().unwrap();
         let core = Core::open(Options { paths, sidecar_dir: None, restore: false }).await.unwrap();
@@ -2281,7 +2278,6 @@ mod tests {
     /// `on_int` 是收到 SIGINT 时做的事（shell 的 trap）
     #[cfg(unix)]
     fn fake_live_ytdlp(dir: &Path, on_int: &str) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let pidf = dir.join("ytdlp.pid");
         let fake = dir.join("yt-dlp");
         let info = r#"{"id":"live1","title":"直播测试","live_status":"is_live","is_live":true,"ext":"mp4","protocol":"m3u8_native","url":"https://example.invalid/live.m3u8","formats":[{"format_id":"hls-1","url":"https://example.invalid/live.m3u8","ext":"mp4","protocol":"m3u8_native","vcodec":"avc1","acodec":"mp4a","width":640,"height":360}]}"#;
@@ -2289,8 +2285,7 @@ mod tests {
             "#!/bin/sh\nfor a; do if [ \"$a\" = \"-J\" ]; then echo '{info}'; exit 0; fi; done\nhome=\"\"; tmp=\"\"; prev=\"\"\nfor a; do\n  if [ \"$prev\" = \"-P\" ]; then case \"$a\" in temp:*) tmp=\"${{a#temp:}}\";; *) home=\"$a\";; esac; fi\n  prev=\"$a\"\ndone\nmkdir -p \"$tmp\"\necho $$ > '{pid}'\ntrap '{on_int}' INT\nwhile :; do printf '0123456789abcdef' >> \"$tmp/live.mp4.part\"; sleep 0.1; done\n",
             pid = pidf.display()
         );
-        std::fs::write(&fake, script).unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::tools::testkit::write_script(&fake, &script);
         (fake, pidf)
     }
 

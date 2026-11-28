@@ -274,20 +274,17 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn share_carries_browser_login() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let calls = dir.path().join("calls.txt");
         let fake = dir.path().join("yt-dlp");
         // 假的 yt-dlp：记下参数；带了 --cookies 就把那个文件的内容也记下；读取信息时说不支持这个网址（发给 AI 在下载这一步就停了）
-        std::fs::write(
+        crate::tools::testkit::write_script(
             &fake,
-            format!(
+            &format!(
                 "#!/bin/sh\nfor a; do case \"$a\" in --list-impersonate-targets) exit 0;; esac; done\necho \"ARGS $*\" >> '{c}'\nprev=\"\"\nfor a; do if [ \"$prev\" = \"--cookies\" ]; then cat \"$a\" >> '{c}'; fi; prev=\"$a\"; done\necho 'ERROR: Unsupported URL: https://example.com/v/1' >&2\nexit 1\n",
                 c = calls.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let paths = crate::config::Paths::portable(&dir.path().join("home"));
         paths.ensure().unwrap();
         let core = Core::open(crate::queue::Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
@@ -322,7 +319,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn share_multi_video_post() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let calls = dir.path().join("calls.txt");
         let fake = dir.path().join("yt-dlp");
@@ -330,15 +326,13 @@ mod tests {
         let list = format!(r#"{{"_type":"playlist","id":"100","title":"两个视频","entries":[{},{}]}}"#, entry("a1", 1), entry("a2", 2));
         let one = format!(r#"{{"_type":"playlist","id":"100","title":"两个视频","entries":[{}]}}"#, entry("a2", 2));
         // 假的 yt-dlp：读取（-J）不带 --playlist-items 时回两个视频的列表，带了回列表里的那一个；下载时报错（发给 AI 在下载这一步停下）
-        std::fs::write(
+        crate::tools::testkit::write_script(
             &fake,
-            format!(
+            &format!(
                 "#!/bin/sh\nfor a; do case \"$a\" in --list-impersonate-targets) exit 0;; esac; done\necho \"ARGS $*\" >> '{c}'\ncase \"$*\" in\n  *-J*--playlist-items*) echo '{one}'; exit 0;;\n  *-J*) echo '{list}'; exit 0;;\nesac\necho 'ERROR: unable to download video data: HTTP Error 404: Not Found' >&2\nexit 1\n",
                 c = calls.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let paths = crate::config::Paths::portable(&dir.path().join("home"));
         paths.ensure().unwrap();
         let core = Core::open(crate::queue::Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();

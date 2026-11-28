@@ -1525,7 +1525,6 @@ mod tests {
     #[tokio::test]
     async fn probe_with_login_cleans_up() {
         use crate::login::{Auth, Cookie};
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let seen = dir.path().join("seen.txt");
         // 假的 yt-dlp：记下 --cookies 文件的权限、内容和位置，再报一个带着 cookie 值的错
@@ -1536,8 +1535,7 @@ mod tests {
              echo 'ERROR: [BiliBili] 1: HTTP Error 403: Forbidden (sent SESSDATA=sess-secret-1)' >&2\nexit 1\n",
             seen.display()
         );
-        std::fs::write(&fake, script).unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::tools::testkit::write_script(&fake, &script);
         let s = crate::config::Settings { ytdlp_path: fake.display().to_string(), proxy_mode: "none".into(), ..Default::default() };
         let tools = Toolbox::from_settings(&s, None, None);
         let ck = Cookie { name: "SESSDATA".into(), value: "sess-secret-1".into(), domain: ".bilibili.com".into(), path: "/".into(), secure: true, http_only: true, host_only: false, expires: None };

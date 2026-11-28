@@ -890,16 +890,25 @@ mod deb {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
         use std::path::Path;
 
         /// 假程序：把自己的名字、参数（和 stdin，给 sudo 的密码）记进 calls.log，再按 `body` 退出
         fn fake(dir: &Path, name: &str, body: &str) {
             let p = dir.join(name);
             let log = dir.join("calls.log");
-            // 正文里用 $L 指 calls.log
-            std::fs::write(&p, format!("#!/bin/sh\nL='{}'\nprintf '%s %s\\n' {name} \"$*\" >> \"$L\"\n{body}\n", log.display())).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // 正文里用 $L 指 calls.log。在子进程里写（和核心库 testkit::write_script 一样）：测试是多线程一起跑的，
+            // 这个进程里留着写入句柄时别的线程正好起子进程，运行这个脚本会报 Text file busy（ETXTBSY）
+            let body = format!("#!/bin/sh\nL='{}'\nprintf '%s %s\\n' {name} \"$*\" >> \"$L\"\n{body}\n", log.display());
+            let mut c = std::process::Command::new("sh")
+                .arg("-c")
+                .arg("cat > \"$1\" && chmod 755 \"$1\"")
+                .arg("sh")
+                .arg(&p)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::io::Write::write_all(&mut c.stdin.take().unwrap(), body.as_bytes()).unwrap();
+            assert!(c.wait().unwrap().success(), "写不了 {}", p.display());
         }
 
         /// PATH 是整个进程共用的：几个测试同时跑时一个一个来

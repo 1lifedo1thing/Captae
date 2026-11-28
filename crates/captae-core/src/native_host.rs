@@ -1409,10 +1409,8 @@ mod tests {
         // 宿主启动时真的能拿到（unix 上跑一下包装脚本）
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let fake = dir.path().join("fake-captae");
-            std::fs::write(&fake, "#!/bin/sh\nprintf '%s|%s' \"$CAPTAE_HOME\" \"$1\"\n").unwrap();
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::tools::testkit::write_script(&fake, &"#!/bin/sh\nprintf '%s|%s' \"$CAPTAE_HOME\" \"$1\"\n");
             let run = Install { exe: fake, ..portable.clone() };
             assert!(ensure(&run).unwrap());
             let out = std::process::Command::new(run.wrapper()).output().unwrap();
