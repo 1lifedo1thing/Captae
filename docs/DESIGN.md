@@ -276,7 +276,7 @@ AI 助手页据此显示「已连接 · Claude Desktop · 2 分钟前用过」�
   数据取自 X 给网页嵌入帖子用的公开接口 `cdn.syndication.twimg.com/tweet-result`（不用登录，后台取，头像和配图也由后台取成 data URL）——X 网页 2026 年改版后没有稳定的标记可抓。
   卡片是一段内联样式的 HTML（样式都挂在 `.xc-root` 下，不会套到部件自己的元素上），放进 SVG `<foreignObject>` 按 3 倍画到 canvas，600 宽的卡片出约 2000 像素宽的 PNG。
   右下角卡片里预览、换浅色深色（默认跟网页）、复制图片、下载。超过 280 字的长帖接口只给前一段，从网页上的帖子补全（只要纯文字）。
-- 文章存成 Markdown（`lib/article.js`、`lib/zip.js`）：公众号文章（`#js_content`）和 X 长文章（`.x-article-body`）停在正文上出「存成 Markdown」，别的网页从右键菜单存
+- 文章存成 Markdown（`lib/article.js`、`lib/zip.js`）：公众号文章（`#js_content`）和 X 长文章（`.x-article-body`；单独的 `/article/` 页从封面图起整栏都算，文章嵌在帖子里的 `/status/` 页整条帖子都算、这条帖子不出「做成图片」，网页上没有时间时日期从帖子编号算）停在上面出「存成 Markdown」，别的网页从右键菜单存
   （取 `<article>`、`<main>` 里段落文字最多的一块）。读排好版的 DOM 转 Markdown（标题、加粗斜体、链接、列表、引用、代码块、表格、图片说明；藏起来的不要），文件头写 YAML（标题、作者、日期、来源）。
   有图片时后台把图片取下来（不带 cookie 和来源，微信的图片带了别的网站的来源会被换掉），和 Markdown 一起打成不压缩的 zip（`images/01.jpg`…）；没有图片就是一个 .md。
   完成卡片上还能「只下载 .md」（图片用网上的地址）和「复制 Markdown」。下载走网页上的 `<a download>`，存到浏览器的下载文件夹，不用 `downloads` 权限。

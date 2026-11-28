@@ -1456,8 +1456,20 @@
    * 右键菜单里也有（background.js 的 captae-ximg、captae-md），其他网页的文章也能从右键菜单存。
    * 帖子数据、卡片和出图在 lib/xcard.js，读文章、转 Markdown 在 lib/article.js，打包在 lib/zip.js（用到时才加载）。 */
   const onX = /(^|\.)(x|twitter)\.com$/.test(location.hostname);
-  const isArticlePage = () => (/(^|\.)mp\.weixin\.qq\.com$/.test(location.hostname) && /^\/s/.test(location.pathname)) || (onX && /\/article\/\d+/.test(location.pathname));
-  const articleRoot = () => document.querySelector(onX ? '.x-article-body' : '#js_content');
+  // X 长文：单独的文章页，或者文章嵌在帖子里的帖子页（/status/，网页上有 .x-article-body）
+  const isArticlePage = () => (/(^|\.)mp\.weixin\.qq\.com$/.test(location.hostname) && /^\/s/.test(location.pathname)) || (onX && (/\/article\/\d+/.test(location.pathname) || !!document.querySelector('.x-article-body')));
+  /** 鼠标停在哪一块上出「存成 Markdown」。公众号：正文（#js_content，上面再多算 120px 的标题和作者）。
+   *  X 长文：文章嵌在帖子里时是整条帖子（<article>，帖子头、帖子文字、封面、标题、正文都在里面；这时不出「做成图片」，
+   *  那张图只有帖子开头几行和一个链接，用处不大，要的话右键菜单里还有）；单独的文章页往上找到包着标题的那一栏（封面图、标题、作者、正文）。
+   *  正文离页面顶上有 500 多像素，只认正文的话鼠标停在封面和标题上不出按钮 */
+  const articleRoot = () => {
+    const b = document.querySelector(onX ? '.x-article-body' : '#js_content');
+    if (!b || !onX) return b;
+    const post = b.closest('article');
+    if (post) return post;
+    for (let e = b.parentElement; e && e !== document.body; e = e.parentElement) if (e.querySelector('h1')) return e;
+    return b;
+  };
   const libs = {};
   const lib = async n => libs[n] || (libs[n] = await import(chrome.runtime.getURL(`lib/${n}.js`)));
   /** 交给浏览器下载（存到浏览器的下载文件夹，和网页上点下载链接一样） */
@@ -1509,8 +1521,8 @@
       const ar = isArticlePage() && articleRoot();
       if (ar) {
         const r = ar.getBoundingClientRect();
-        // 正文上面一点（标题、作者那几行）也算
-        if (pt.x >= r.left && pt.x <= r.right && pt.y >= r.top - 120 && pt.y <= r.bottom) { target = ar; kind = 'md'; }
+        // 公众号：正文上面一点（标题、作者那几行）也算；X 长文的那一栏已经从封面图开始
+        if (pt.x >= r.left && pt.x <= r.right && pt.y >= r.top - (onX ? 0 : 120) && pt.y <= r.bottom) { target = ar; kind = 'md'; }
       }
       if (!target && onX) {
         const a = document.elementFromPoint(pt.x, pt.y)?.closest?.('article');
@@ -1541,14 +1553,16 @@
     const w = box.offsetWidth || 120;
     const vw = document.documentElement.clientWidth || innerWidth;
     let x, y;
-    if (tool.kind === 'ximg') {
-      // X 的帖子右上角是「解释这个帖子」和「更多」两个 32px 的按钮（约 72px 宽），放在它们左边、同一行
+    if (tool.kind === 'ximg' || (onX && tool.target.tagName === 'ARTICLE')) {
+      // X 的帖子右上角是「解释这个帖子」和「更多」两个 32px 的按钮（约 72px 宽），放在它们左边、同一行。
+      // 嵌着长文的帖子很长：往下滚时停在窗口顶上（X 顶上有一条 53px 的标题栏），帖子快结束时跟着走
       x = Math.min(r.right, vw) - 76 - w;
-      y = r.top - 8;
+      y = tool.kind === 'ximg' ? r.top - 8 : Math.min(Math.max(r.top - 8, 64), r.bottom - 44);
     } else {
-      // 正文右上角；往下滚时停在窗口顶上（X 顶上有一条 53px 的标题栏），正文快结束时跟着走
-      x = Math.min(r.right, vw - 12) - w;
-      y = Math.min(Math.max(r.top - 44, onX ? 64 : 12), r.bottom - 44);
+      // 公众号：正文右上角、作者那一行的高度；X 长文：封面图右上角往里 12px（和视频上的按钮组一样浮在图上）。
+      // 往下滚时停在窗口顶上（X 顶上有一条 53px 的标题栏），文章快结束时跟着走
+      x = Math.min(r.right, vw - 12) - w - (onX ? 12 : 0);
+      y = Math.min(Math.max(onX ? r.top + 12 : r.top - 44, onX ? 64 : 12), r.bottom - 44);
     }
     box.style.translate = `${Math.round(Math.max(8, x))}px ${Math.round(y)}px`;
   }
