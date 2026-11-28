@@ -1009,10 +1009,12 @@ export function createMock() {
     reveal: () => undefined,
     open_url: () => undefined,
     open_path: () => undefined,
-    site_open: () => "http://127.0.0.1:50000/",
+    site_open: () => "http://127.0.0.1:50000/__captae/enter?t=0&to=%2F",
     // 演示数据里那条整站（130）有 AI 写的工程
     site_project_dir: ({ id }) => (Number(id) === 130 ? "/Users/demo/Documents/Captae/Durian Open Movie 2026-11-25/project" : null),
-    site_open_project: () => "http://127.0.0.1:50000/__captae/project/",
+    // 第一页的定格版；&nosnap 时当作没存成（详情里不出「打开定格版」）
+    site_snapshot: ({ id }) => (Number(id) === 130 && !q.has("nosnap") ? "/Users/demo/Documents/Captae/Durian Open Movie 2026-11-25/snapshots/p01.html" : null),
+    site_open_project: () => "http://127.0.0.1:50000/__captae/enter?t=0&to=%2F__captae%2Fproject%2F",
     js_log: () => undefined,
     window_ctl: () => undefined,
   };

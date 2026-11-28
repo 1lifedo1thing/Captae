@@ -216,10 +216,9 @@ export function openProject(a: Asset) {
 export function revealProject(dir: string) {
   reveal(dir).catch((e) => notify(t("打不开文件夹"), errText(e)));
 }
-/** 复刻的整站里第一页的定格版（存网页那样的单个 .html，原站的代码回放不了时看它） */
-export function openSnapshot(a: Asset) {
-  const sep = a.path.includes("\\") && !a.path.includes("/") ? "\\" : "/";
-  invoke("open_path", { path: [a.path, "snapshots", "p01.html"].join(sep) }).catch((e) => notify(t("这个复刻没有定格版"), errText(e)));
+/** 复刻的整站里第一页的定格版（存网页那样的单个 .html，原站的代码回放不了时看它）。路径由 site_snapshot 给（真有这个文件才给，见 Detail.tsx 的 SiteButtons） */
+export function openSnapshot(path: string) {
+  invoke("open_path", { path }).catch((e) => notify(t("这个复刻没有定格版"), errText(e)));
 }
 export function revealFile(a: Asset) {
   reveal(a.path).catch((e) => notify(t("打不开文件夹"), errText(e)));

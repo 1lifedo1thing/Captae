@@ -578,6 +578,8 @@ fn main() {
             core.set_login_store(std::sync::Arc::new(login::DesktopStore(app.handle().clone())));
             // 看不见的网页（抖音这种下载引擎读不了、网页自己拿得到的网站，见 page_reader.rs）
             captae_core::webpage::set_reader(std::sync::Arc::new(page_reader::Reader::new(app.handle().clone())));
+            // 再跑一次「用 AI 复刻」时已有的工程移进废纸篓（核心库没有 trash，见 web.rs 的 set_trasher）
+            captae_core::web::set_trasher(std::sync::Arc::new(|p: &std::path::Path| library_cmds::move_to_trash(p).map_err(library_cmds::trash_error)));
             if !login::separate_store() {
                 tracing::info!("macOS 14 以下没有单独的网页数据存储：登录窗口用默认存储（和 Captae 界面共用）");
             }
@@ -869,7 +871,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             task_convert, task_subtitle, task_trim, js_log, deps_status, open_url, install_whisper, extension_path, extension_install_help,
             library_cmds::library_get, library_cmds::library_remove, library_cmds::library_trash, library_cmds::library_share,
             library_cmds::library_frames, library_cmds::library_waveform, library_cmds::subtitle_tracks, library_cmds::pick_audio_file,
-            library_cmds::task_concat, library_cmds::site_open, library_cmds::site_project_dir, library_cmds::site_open_project,
+            library_cmds::task_concat, library_cmds::site_open, library_cmds::site_project_dir, library_cmds::site_open_project, library_cmds::site_snapshot,
             category_cmds::library_categories, category_cmds::category_save, category_cmds::category_delete, category_cmds::category_merge,
             category_cmds::category_reorder, category_cmds::asset_set_category, category_cmds::categorize_estimate, category_cmds::categorize_propose,
             category_cmds::categorize_apply, category_cmds::categorize_discard, category_cmds::categorize_rest, category_cmds::ai_tags_clear, category_cmds::llm_test,

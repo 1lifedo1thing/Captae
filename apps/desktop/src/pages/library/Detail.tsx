@@ -231,8 +231,7 @@ function Actions({ a, onAskTrash, onAskRemove, onTool }: DetailProps) {
     <div className="cp-dactions">
       <TipIcon size="sm" variant="secondary" icon={SquareArrowUpRight02Icon} label={isWeb(a) ? t("在浏览器中打开") : t("用默认程序打开")} onClick={() => openFile(a)} />
       <TipIcon size="sm" variant="secondary" icon={Folder01Icon} label={t(REVEAL)} onClick={() => revealFile(a)} />
-      {isSite(a) && <TipIcon size="sm" variant="secondary" icon={File01Icon} label={t("打开定格版（原网站的代码回放不了时看它）")} onClick={() => openSnapshot(a)} />}
-      {isSite(a) && <ProjectButtons a={a} />}
+      {isSite(a) && <SiteButtons a={a} />}
       {!isImage(a) && !isWeb(a) && <ShareButton a={a} />}
       {url && <TipIcon size="sm" variant="secondary" icon={Link01Icon} label={t("复制来源链接")} onClick={() => copyLink(a)} />}
       {more}
@@ -245,11 +244,17 @@ function Actions({ a, onAskTrash, onAskRemove, onTool }: DetailProps) {
   );
 }
 
-/** 复刻的整站有 AI 写的工程（插件里「用 AI 复刻成可改的工程」写的）：预览、在访达中显示 */
-function ProjectButtons({ a }: { a: Asset }) {
+/** 复刻的整站：第一页的定格版存成了才给「打开定格版」；有 AI 写的工程（插件里「用 AI 复刻成可改的工程」写的）才给预览、在访达中显示 */
+function SiteButtons({ a }: { a: Asset }) {
+  const [snap, setSnap] = useState<string | null>(null);
   const [dir, setDir] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
+    setSnap(null);
+    setDir(null);
+    invoke<string | null>("site_snapshot", { id: a.id })
+      .then((p) => live && setSnap(p))
+      .catch(() => undefined);
     invoke<string | null>("site_project_dir", { id: a.id })
       .then((d) => live && setDir(d))
       .catch(() => undefined);
@@ -257,11 +262,15 @@ function ProjectButtons({ a }: { a: Asset }) {
       live = false;
     };
   }, [a.id]);
-  if (!dir) return null;
   return (
     <>
-      <TipIcon size="sm" variant="secondary" icon={AiBrain01Icon} label={t("预览 AI 复刻的工程")} onClick={() => openProject(a)} />
-      <TipIcon size="sm" variant="secondary" icon={FolderCodeIcon} label={t("在访达中显示 AI 复刻的工程")} onClick={() => revealProject(dir)} />
+      {snap && <TipIcon size="sm" variant="secondary" icon={File01Icon} label={t("打开定格版（原网站的代码回放不了时看它）")} onClick={() => openSnapshot(snap)} />}
+      {dir && (
+        <>
+          <TipIcon size="sm" variant="secondary" icon={AiBrain01Icon} label={t("预览 AI 复刻的工程")} onClick={() => openProject(a)} />
+          <TipIcon size="sm" variant="secondary" icon={FolderCodeIcon} label={t("在访达中显示 AI 复刻的工程")} onClick={() => revealProject(dir)} />
+        </>
+      )}
     </>
   );
 }
