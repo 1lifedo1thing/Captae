@@ -297,5 +297,76 @@
   "网站要人机验证，两分钟内没有完成，所以没有录下来。": "Le site a demandé une vérification humaine qui n’a pas été faite en 2 minutes ; rien n’a donc été enregistré.",
   "网站要人机验证：在录制窗口里完成验证，Captae 接着录（最多等 2 分钟）。": "Le site demande une vérification humaine. Faites-la dans la fenêtre d’enregistrement et Captae poursuivra (il attend jusqu’à 2 minutes).",
   "用 AI 复刻…": "Reconstruire avec l’IA…",
-  "用 AI 把它重写成可改的 HTML / CSS 工程（经这台电脑上的 magpie）": "Faire réécrire par l’IA en projet HTML / CSS modifiable (via magpie sur cet ordinateur)"
+  "用 AI 把它重写成可改的 HTML / CSS 工程（经这台电脑上的 magpie）": "Faire réécrire par l’IA en projet HTML / CSS modifiable (via magpie sur cet ordinateur)",
+  "没对上这条帖子": "Ne correspond pas à cette publication",
+  "Captae 读到的视频和网页上的这个不是同一个，没有发给 AI。打开这条帖子再试。": "La vidéo lue par Captae n’est pas celle de cette page, rien n’a donc été envoyé à l’IA. Ouvrez la publication et réessayez.",
+  "没认出这个视频属于哪条帖子": "Impossible de savoir à quelle publication appartient cette vidéo",
+  "打开这条帖子，在帖子页上再发给 AI。": "Ouvrez la publication et envoyez la vidéo à l’IA depuis sa page.",
+  "引用的帖子 · @{user}": "Publication citée · @{user}",
+  "没认出这个视频属于哪条帖子。打开这条帖子，在帖子页上再下。": "Impossible de savoir à quelle publication appartient cette vidéo. Ouvrez la publication et téléchargez la vidéo depuis sa page.",
+  "没对上这条帖子：Captae 读到的视频和网页上的这个不是同一个。为了不下错，这里先不下载。": "Ne correspond pas à cette publication : la vidéo lue par Captae n’est pas celle de cette page. Pour éviter de télécharger la mauvaise, rien n’est téléchargé ici pour l’instant.",
+  "在新标签页打开这条帖子": "Ouvrir la publication dans un nouvel onglet",
+  "到帖子页上再下": "Télécharger depuis la page de la publication",
+  "这条帖子里的第{k}个视频（共{n}个）": "Vidéo {k} sur {n} de cette publication",
+  "这条帖子的视频": "Vidéo de cette publication",
+  "这篇笔记 · {n}张图": {
+    "one": "Cette note · {n} image",
+    "other": "Cette note · {n} images"
+  },
+  "这篇笔记": "Cette note",
+  "没认出这是哪篇笔记。打开这篇笔记，在笔记页上再下。": "Impossible de savoir de quelle note il s’agit. Ouvrez la note et téléchargez-la depuis sa page.",
+  "这篇笔记里没找到图片。": "Aucune image trouvée dans cette note.",
+  "原图": "Image originale",
+  "连实况图的视频一起": "Avec la vidéo de la Live Photo",
+  "全部{n}张原图": {
+    "one": "{n} image originale",
+    "other": "Toutes les {n} images originales"
+  },
+  "打成一个 .zip": "Dans un seul .zip",
+  "只下这一张": "Cette image seulement",
+  "第{k}张，正在看的这张": "Image {k}, celle que vous regardez",
+  "正在下载图片": "Téléchargement des images",
+  "图片没取到": "Impossible de récupérer les images",
+  "小红书的图片服务器没有回应，过一会儿再试。": "Le serveur d’images de RedNote n’a pas répondu. Réessayez dans un instant.",
+  "图片下载好了": "Images téléchargées",
+  "「{file}」在浏览器的下载文件夹里。": "« {file} » se trouve dans le dossier de téléchargements du navigateur.",
+  "有{n}张没取到，其余的已经存好。": {
+    "one": "{n} image n’a pas pu être récupérée. Les autres sont enregistrées.",
+    "other": "{n} images n’ont pas pu être récupérées. Les autres sont enregistrées."
+  },
+  "正在用 Captae 下载": "Téléchargement avec Captae",
+  "下载过了 · 用 Captae 再下一次": "Déjà téléchargé · Télécharger à nouveau avec Captae",
+  "用 Captae 下载图片": "Télécharger les images avec Captae",
+  "自动生成": "Générés automatiquement",
+  "字幕": "Sous-titres",
+  "更多字幕（{n} 种）": {
+    "one": "Autres sous-titres ({n} langue)",
+    "other": "Autres sous-titres ({n} langues)"
+  },
+  "翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）": "Traduire en français",
+  "先下{name}，再用设置里的 AI 模型翻译": "Télécharge d’abord {name}, puis traduit avec le modèle d’IA des Réglages",
+  "返回": "Retour",
+  "全部字幕（{n} 种）": {
+    "one": "Tous les sous-titres ({n} langue)",
+    "other": "Tous les sous-titres ({n} langues)"
+  },
+  "在访达中显示": "Afficher dans le Finder",
+  "在文件资源管理器中显示": "Afficher dans l’Explorateur de fichiers",
+  "在文件管理器中显示": "Afficher dans le gestionnaire de fichiers",
+  "正在下载字幕": "Téléchargement des sous-titres",
+  "正在下载字幕…": "Téléchargement des sous-titres…",
+  "正在翻译…": "Traduction en cours…",
+  "字幕没下成": "Impossible de télécharger les sous-titres",
+  "复制文字": "Copier le texte",
+  "字幕下载好了": "Sous-titres téléchargés",
+  "「{file}」放在视频旁边，文字也写进了 Captae 里的这条素材。": "« {file} » est enregistré à côté de la vidéo, et le texte a été ajouté à cet élément dans Captae.",
+  "「{file}」在 Captae 的保存位置里。": "« {file} » se trouve dans l’emplacement d’enregistrement de Captae.",
+  "第{k}张§图片帖菜单里单独下其中一张": "Image {k}",
+  "这条帖子 · {n}张图": {
+    "one": "Cette publication · {n} image",
+    "other": "Cette publication · {n} images"
+  },
+  "这条帖子": "Cette publication",
+  "没认出这是哪条帖子。打开这条帖子，在帖子页上再下。": "Impossible de savoir de quelle publication il s’agit. Ouvrez la publication et téléchargez-la depuis sa page.",
+  "这条帖子里没找到图片。": "Aucune image trouvée dans cette publication."
 }

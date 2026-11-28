@@ -241,5 +241,13 @@
   "你刚复制了": "Vous venez de copier",
   "填进输入框，先选格式再下载": "Placer dans le champ pour choisir un format avant de télécharger",
   "不用了": "Non merci",
-  "来自{name}": "Depuis {name}"
+  "来自{name}": "Depuis {name}",
+  "字幕 · SRT": "Sous-titres · SRT",
+  "正在翻译字幕…": "Traduction des sous-titres…",
+  "正在下载字幕…": "Téléchargement des sous-titres…",
+  "正在下载字幕": "Téléchargement des sous-titres",
+  "文字已写进素材库": "Texte ajouté à la Bibliothèque",
+  "没能打开": "Ouverture impossible",
+  "字幕没下成": "Impossible de télécharger les sous-titres",
+  "从列表里去掉": "Retirer de la liste"
 }

@@ -149,6 +149,5 @@
   "这一页是旧版录的，没有网页大纲，只能照截图写，会差一些。": "Cette page a été enregistrée par une ancienne version et n’a pas de plan : l’IA ne travaille qu’à partir des captures, le résultat sera moins fidèle.",
   "重新复刻": "Reconstruire à nouveau",
   "经 magpie 重写成 HTML / CSS": "Réécrire en HTML / CSS via magpie",
-  "插件比 Captae {version} 旧，到扩展程序页面点「重新加载」": "L’extension est plus ancienne que Captae {version}. Cliquez sur « Actualiser » dans la page Extensions",
-  "打开": "Ouvrir"
+  "插件比 Captae {version} 旧，到扩展程序页面点「重新加载」": "L’extension est plus ancienne que Captae {version}. Cliquez sur « Actualiser » dans la page Extensions"
 }

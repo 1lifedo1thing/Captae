@@ -241,5 +241,13 @@
   "你刚复制了": "Gerade kopiert",
   "填进输入框，先选格式再下载": "Ins Eingabefeld übernehmen, um zuerst ein Format zu wählen",
   "不用了": "Nein danke",
-  "来自{name}": "Von {name}"
+  "来自{name}": "Von {name}",
+  "字幕 · SRT": "Untertitel · SRT",
+  "正在翻译字幕…": "Untertitel werden übersetzt…",
+  "正在下载字幕…": "Untertitel werden heruntergeladen…",
+  "正在下载字幕": "Untertitel werden heruntergeladen",
+  "文字已写进素材库": "Text zur Mediathek hinzugefügt",
+  "没能打开": "Öffnen fehlgeschlagen",
+  "字幕没下成": "Untertitel-Download fehlgeschlagen",
+  "从列表里去掉": "Aus der Liste entfernen"
 }
