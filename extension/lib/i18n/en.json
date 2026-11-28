@@ -327,7 +327,7 @@
   "第{k}张，正在看的这张": "Image {k}, the one you're viewing",
   "正在下载图片": "Downloading images",
   "图片没取到": "Couldn't get the images",
-  "小红书的图片服务器没有回应，过一会儿再试。": "Xiaohongshu's image server didn't respond. Try again in a moment.",
+  "小红书的图片服务器没有回应，过一会儿再试。": "RedNote's image server didn't respond. Try again in a moment.",
   "图片下载好了": "Images downloaded",
   "「{file}」在浏览器的下载文件夹里。": "“{file}” is in your browser's downloads folder.",
   "有{n}张没取到，其余的已经存好。": {
