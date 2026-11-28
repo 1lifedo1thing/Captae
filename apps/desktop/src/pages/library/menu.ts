@@ -18,7 +18,7 @@ import {
 import type { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { t } from "@/i18n";
 import { copyLink, copyPath, moveToTrash, openFile, openSource, redownload, REVEAL, revealFile, shareToAI } from "./act";
-import { isImage, isMedia, sourceUrl, type Asset } from "./model";
+import { isImage, isMedia, isWeb, sourceUrl, type Asset } from "./model";
 
 export type Tool = "convert" | "subtitle" | "trim";
 
@@ -51,7 +51,7 @@ export function assetMenu(a: Asset, h: MenuHandlers): DropdownMenuItem[] {
       { label: t("从素材库移除"), icon: Delete02Icon, danger: true, divider: !!url || !!pick.length, onSelect: () => h.askRemove(a) },
     ];
 
-  const tools: DropdownMenuItem[] = h.tool
+  const tools: DropdownMenuItem[] = h.tool && !isWeb(a)
     ? [
         { label: t("转换格式…"), icon: Exchange01Icon, divider: true, onSelect: () => h.tool!(a, "convert") },
         ...(isMedia(a)
@@ -64,9 +64,9 @@ export function assetMenu(a: Asset, h: MenuHandlers): DropdownMenuItem[] {
     : [];
 
   return [
-    { label: t("用默认程序打开"), icon: SquareArrowUpRight02Icon, onSelect: () => openFile(a) },
+    { label: isWeb(a) ? t("在浏览器中打开") : t("用默认程序打开"), icon: SquareArrowUpRight02Icon, onSelect: () => openFile(a) },
     { label: t(REVEAL), icon: Folder01Icon, onSelect: () => revealFile(a) },
-    ...(!isImage(a) ? [{ label: t("发给 AI"), description: t("文字稿和关键帧放进剪贴板"), icon: AiBrain01Icon, onSelect: () => shareToAI(a) }] : []),
+    ...(!isImage(a) && !isWeb(a) ? [{ label: t("发给 AI"), description: t("文字稿和关键帧放进剪贴板"), icon: AiBrain01Icon, onSelect: () => shareToAI(a) }] : []),
     ...tools,
     ...src,
     { label: t("复制文件路径"), icon: Copy01Icon, divider: !url, onSelect: () => copyPath(a) },

@@ -327,5 +327,22 @@
   "下载{lang}字幕": "Descargar subtítulos en {lang}",
   "提取声音": "Extraer el audio",
   "把语音转成文字": "Transcribir la voz",
-  "导出{fmt}": "Exportar {fmt}"
+  "导出{fmt}": "Exportar {fmt}",
+  "网页§顶栏按类型筛选的分段控件": "Páginas web",
+  "在浏览器中打开": "Abrir en el navegador",
+  "存于": "Fecha de guardado",
+  "没有符合条件的网页": "No hay páginas web que coincidan",
+  "网页§一条素材的种类": "Página web",
+  "整站§一条素材的种类": "Sitio web",
+  "复刻的网站没能打开": "No se pudo abrir el sitio clonado",
+  "打开定格版（原网站的代码回放不了时看它）": "Abrir instantánea (para cuando el código del sitio no se pueda reproducir)",
+  "整站 · {n} 页": {
+    "one": "Sitio web · {n} página",
+    "other": "Sitio web · {n} páginas"
+  },
+  "这个复刻没有定格版": "Este clon no tiene instantánea",
+  "页数": "Páginas",
+  "AI 复刻的工程没能打开": "No se pudo abrir el proyecto reconstruido con IA",
+  "在访达中显示 AI 复刻的工程": "Mostrar el proyecto reconstruido con IA en el Finder",
+  "预览 AI 复刻的工程": "Ver el proyecto reconstruido con IA"
 }

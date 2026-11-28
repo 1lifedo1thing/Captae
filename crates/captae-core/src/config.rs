@@ -19,6 +19,8 @@ pub struct Paths {
     pub music: PathBuf,
     /// 图片 › Captae
     pub pictures: PathBuf,
+    /// 文稿 › Captae（Windows、Linux 叫「文档」）：插件存下的网页、复刻的整站（web.rs）。用到时才建
+    pub documents: PathBuf,
     /// 缩略图缓存
     pub thumbs: PathBuf,
     /// Share to Agent 打包目录
@@ -46,15 +48,16 @@ impl Paths {
         let movies = ud.video_dir().map(Path::to_path_buf).unwrap_or_else(|| home.join(videos));
         let music = ud.audio_dir().map(Path::to_path_buf).unwrap_or_else(|| home.join("Music"));
         let pics = ud.picture_dir().map(Path::to_path_buf).unwrap_or_else(|| home.join("Pictures"));
-        Ok(Self::under(data, movies.join("Captae"), music.join("Captae"), pics.join("Captae")))
+        let docs = ud.document_dir().map(Path::to_path_buf).unwrap_or_else(|| home.join("Documents"));
+        Ok(Self::under(data, movies.join("Captae"), music.join("Captae"), pics.join("Captae"), docs.join("Captae")))
     }
 
     /// 测试和便携模式：全部放在一个目录下面。
     pub fn portable(root: &Path) -> Self {
-        Self::under(root.join("data"), root.join("Movies"), root.join("Music"), root.join("Pictures"))
+        Self::under(root.join("data"), root.join("Movies"), root.join("Music"), root.join("Pictures"), root.join("Documents"))
     }
 
-    fn under(data: PathBuf, movies: PathBuf, music: PathBuf, pictures: PathBuf) -> Self {
+    fn under(data: PathBuf, movies: PathBuf, music: PathBuf, pictures: PathBuf, documents: PathBuf) -> Self {
         Paths {
             work: data.join("work"),
             thumbs: data.join("thumbs"),
@@ -63,6 +66,7 @@ impl Paths {
             movies,
             music,
             pictures,
+            documents,
         }
     }
 
@@ -99,6 +103,7 @@ impl Paths {
         match kind {
             "audio" => &self.music,
             "image" => &self.pictures,
+            "page" | "site" => &self.documents,
             _ => &self.movies,
         }
     }
@@ -108,7 +113,8 @@ impl Paths {
     /// Windows、Linux 的视频文件夹叫「视频」（英文 Videos），音乐、图片和 macOS 一样
     pub fn human_dir(&self, p: &Path) -> String {
         let movies = if cfg!(target_os = "macos") { crate::tr!("影片 › Captae") } else { crate::tr!("视频 › Captae") };
-        let pairs = [(&self.movies, movies), (&self.music, crate::tr!("音乐 › Captae")), (&self.pictures, crate::tr!("图片 › Captae"))];
+        let docs = if cfg!(target_os = "macos") { crate::tr!("文稿 › Captae") } else { crate::tr!("文档 › Captae") };
+        let pairs = [(&self.movies, movies), (&self.music, crate::tr!("音乐 › Captae")), (&self.pictures, crate::tr!("图片 › Captae")), (&self.documents, docs)];
         for (d, label) in pairs {
             if p.starts_with(d) {
                 return label;

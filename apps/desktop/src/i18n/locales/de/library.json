@@ -324,5 +324,22 @@
   "下载{lang}字幕": "Untertitel ({lang}) herunterladen",
   "提取声音": "Audio extrahieren",
   "把语音转成文字": "Sprache transkribieren",
-  "导出{fmt}": "{fmt} exportieren"
+  "导出{fmt}": "{fmt} exportieren",
+  "网页§顶栏按类型筛选的分段控件": "Webseiten",
+  "在浏览器中打开": "Im Browser öffnen",
+  "存于": "Gespeichert",
+  "没有符合条件的网页": "Keine passenden Webseiten",
+  "网页§一条素材的种类": "Webseite",
+  "整站§一条素材的种类": "Website",
+  "复刻的网站没能打开": "Geklonte Website ließ sich nicht öffnen",
+  "打开定格版（原网站的代码回放不了时看它）": "Momentaufnahme öffnen (wenn sich der Code der Website nicht abspielen lässt)",
+  "整站 · {n} 页": {
+    "one": "Website · {n} Seite",
+    "other": "Website · {n} Seiten"
+  },
+  "这个复刻没有定格版": "Dieser Klon hat keine Momentaufnahme",
+  "页数": "Seiten",
+  "AI 复刻的工程没能打开": "KI-Nachbau ließ sich nicht öffnen",
+  "在访达中显示 AI 复刻的工程": "KI-Nachbau im Finder zeigen",
+  "预览 AI 复刻的工程": "KI-Nachbau ansehen"
 }

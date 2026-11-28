@@ -315,5 +315,17 @@
   "配置文件里的 mcpServers 不是对象，Captae 没有改动它": "mcpServers in the config file isn't an object. Captae didn't change it.",
   "配置文件路径不对": "Invalid config file path",
   "没有装好语音识别组件：这台电脑上的 Python {version} 还没有现成的语音识别组件。请装 Python 3.12（python.org），装好后再试": "Couldn't install speech recognition: there are no ready-made speech recognition packages for Python {version} on this computer yet. Install Python 3.12 (python.org), then try again",
-  "视频 › Captae": "Videos › Captae"
+  "视频 › Captae": "Videos › Captae",
+  "文稿 › Captae": "Documents › Captae",
+  "文档 › Captae": "Documents › Captae",
+  "回到第一页": "Back to the first page",
+  "复刻的网站没能打开。": "The cloned site couldn't be opened.",
+  "复刻这个网站时没有打开过这一页，所以这里没有。": "This page wasn't opened when the site was cloned, so it isn't here.",
+  "打开原网页": "Open the original page",
+  "正在打开复刻的网站…": "Opening the cloned site…",
+  "看定格版": "View the snapshot",
+  "素材库里没有这一条": "This item isn't in the Library",
+  "这一页没有录下来": "This page wasn't recorded",
+  "这个复刻里没有录到东西": "Nothing was recorded in this clone",
+  "这个浏览器打不开复刻的网站（它不支持 Service Worker，比如 Safari 的私密浏览）。": "This browser can't open cloned sites (it doesn't support Service Workers, as in Safari's private browsing)."
 }

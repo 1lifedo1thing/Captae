@@ -1,6 +1,7 @@
 // 浏览器插件的工具栏面板（界面规范见 docs/design/README.md）：
 // 顶上 logo + 连接状态 + 设置；这个网页的卡片；类型分段；能下载的一条条（清晰度、下载、进度环点一下停止、下载过了）；
 // 全部下载；三个开关；底部「打开 Captae」。没开、没装、连不上 Captae 时，中间换成说明和按钮。
+// 这个网页的卡片右边「存下」：存成网页（lib/snapshot.js）、存成 Markdown，交给网页部件做、面板关掉；用不到 Captae，没开、没装时也有。
 //
 // 动效（配方 l4）：面板是浏览器自己画的窗口，打开不加动画；行里的状态直接换，不做布局动画；
 // 只有按钮按下（affectUI 自带）、悬停底色（150ms ease）、读到缩略图（150ms 淡入，已经在缓存里的直接显示）。
@@ -13,7 +14,11 @@ import {
   ArrowRight01Icon,
   CheckmarkCircle02Icon,
   Download04Icon,
+  FileDownloadIcon,
+  Globe02Icon,
+  Html5Icon,
   Image01Icon,
+  Note01Icon,
   Link01Icon,
   MusicNote01Icon,
   PlayListIcon,
@@ -334,7 +339,10 @@ export function Popup() {
   return (
     <Shell conn={st.conn} onGear={() => open({ page: "extension" })} onOpen={() => open({})}>
       {st.conn !== "ok" ? (
-        <Offline conn={st.conn} reason={st.reason} waking={waking} onWake={wake} onRetry={() => load().catch(() => undefined)} />
+        <>
+          {/^https?:/.test(st.page.url || "") && <PageCard title={title} sub={host_} canClone={false} />}
+          <Offline conn={st.conn} reason={st.reason} waking={waking} onWake={wake} onRetry={() => load().catch(() => undefined)} />
+        </>
       ) : (
         <>
           {hello && (
@@ -343,13 +351,7 @@ export function Popup() {
               {t("Captae 已连上，现在可以下载了")}
             </div>
           )}
-          <section className="xp-page" aria-label={t("这个网页")}>
-            <strong title={title}>{title}</strong>
-            <span>
-              {host_}
-              {items.length ? ` · ${t("在这个页面找到{n}个", { n: items.length })}` : ""}
-            </span>
-          </section>
+          <PageCard title={title} sub={`${host_}${items.length ? ` · ${t("在这个页面找到{n}个", { n: items.length })}` : ""}`} canClone />
           {items.length ? (
             <>
               {kinds.length > 1 && (
@@ -431,6 +433,63 @@ export function Popup() {
         </>
       )}
     </Shell>
+  );
+}
+
+/** 这个网页：标题、网站名，右边「存下」菜单（交给网页部件做，面板关掉，进度在网页右下角的卡片里）。
+ *  复刻整站要 Captae 开着（录下的文件交给它、打开时由它回放），没开时那一项不能点 */
+function PageCard({ title, sub, canClone }: { title: string; sub: string; canClone: boolean }) {
+  const run = (cmd: "ctx-page" | "ctx-md" | "ctx-clone") => {
+    tellPage({ t: cmd }).catch(() => undefined);
+    closePopup();
+  };
+  // 这台电脑上有 magpie（本机的模型网关）：多一项「用 AI 复刻成可改的工程」，打开插件里的 ai.html
+  const [ai, setAi] = useState(false);
+  useEffect(() => {
+    send({ t: "magpie" }).then(() => setAi(true), () => undefined);
+  }, []);
+  return (
+    <section className="xp-page" aria-label={t("这个网页")}>
+      <div className="xp-page-t">
+        <strong title={title}>{title}</strong>
+        <span>{sub}</span>
+      </div>
+      <DropdownMenu
+        align="end"
+        aria-label={t("存下这个网页")}
+        items={[
+          { label: t("存成网页"), description: t("一个 .html，断网也能打开"), icon: Html5Icon, onSelect: () => run("ctx-page") },
+          { label: t("存成 Markdown"), description: t("只要正文和图片"), icon: Note01Icon, onSelect: () => run("ctx-md") },
+          {
+            label: t("复刻整站…"),
+            description: canClone ? t("录下每个请求，在这台电脑上回放") : t("要 Captae 开着"),
+            icon: Globe02Icon,
+            divider: true,
+            disabled: !canClone,
+            onSelect: () => run("ctx-clone"),
+          },
+          ...(ai
+            ? [
+                {
+                  label: t("用 AI 复刻成可改的工程…"),
+                  description: canClone ? t("经 magpie 重写成 HTML / CSS") : t("要 Captae 开着"),
+                  icon: AiBrain01Icon,
+                  disabled: !canClone,
+                  onSelect: () => {
+                    send({ t: "ai-open" }).catch(() => undefined);
+                    closePopup();
+                  },
+                },
+              ]
+            : []),
+        ]}
+        trigger={({ triggerProps }) => (
+          <Button size="sm" variant="secondary" icon={<Icon icon={FileDownloadIcon} size={14} />} {...triggerProps}>
+            {t("存下")}
+          </Button>
+        )}
+      />
+    </section>
   );
 }
 

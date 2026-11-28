@@ -15,7 +15,7 @@ PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS assets (
   id           INTEGER PRIMARY KEY,
-  kind         TEXT NOT NULL,              -- video / audio / image / subtitle / other
+  kind         TEXT NOT NULL,              -- video / audio / image / page（插件存的网页）/ site（插件复刻的整站）/ subtitle / other
   title        TEXT NOT NULL,
   description  TEXT NOT NULL DEFAULT '',
   source_url   TEXT NOT NULL DEFAULT '',   -- 下载链接
@@ -131,7 +131,7 @@ pub struct Query {
     /// 关键词：标题、简介、标签、来源、字幕文字（AI 助手常写成 keyword / query，也认）
     #[serde(alias = "keyword", alias = "query")]
     pub q: Option<String>,
-    /// video / audio / image
+    /// video / audio / image / page / site；web 是 page 和 site 一起
     #[serde(alias = "type")]
     pub kind: Option<String>,
     /// 来源站点，如 YouTube
@@ -358,9 +358,14 @@ impl Library {
                 }
             }
         }
+        // web：插件存的网页（page）和复刻的整站（site）一起
         if let Some(k) = &q.kind {
-            sql.push_str(" AND a.kind = ?");
-            args.push(Box::new(k.clone()));
+            if k == "web" {
+                sql.push_str(" AND a.kind IN ('page', 'site')");
+            } else {
+                sql.push_str(" AND a.kind = ?");
+                args.push(Box::new(k.clone()));
+            }
         }
         if let Some(s) = &q.site {
             sql.push_str(" AND lower(a.site) = lower(?)");

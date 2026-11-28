@@ -925,6 +925,8 @@ pub async fn run(paths: Paths, sidecar_dir: Option<PathBuf>) -> Result<()> {
         }
         Ok(())
     });
+    // 存网页、复刻整站没交完的暂存文件（插件中途被关了）：放了一天以上的删掉
+    crate::web::clean_incoming(&paths);
     // 是哪家浏览器启动了宿主：启动时认一次（一个宿主进程只对应一个浏览器）
     let host = std::sync::Arc::new(Host { paths, sidecar_dir, browser: detect_browser() });
     while let Some(msg) = rx.recv().await {
@@ -1099,6 +1101,48 @@ impl Host {
             "recopy" => {
                 let c = self.app().await.ok_or_else(not_running)?;
                 c.task_copy(m["task"].as_u64().unwrap_or(0)).await
+            }
+            // 存网页、复刻整站：插件一块一块地交文件，写进暂存文件夹（web.rs）。text 是文字，b64 是二进制。
+            // 插件等上一块写完才发下一块，同一个文件的几块不会乱序
+            "web-put" => {
+                let data = match m["text"].as_str() {
+                    Some(t) => t.as_bytes().to_vec(),
+                    None => {
+                        use base64::Engine;
+                        base64::engine::general_purpose::STANDARD.decode(m["b64"].as_str().unwrap_or_default()).context("bad base64")?
+                    }
+                };
+                crate::web::put(paths, m["session"].as_str().unwrap_or_default(), m["path"].as_str().unwrap_or_default(), &data, m["append"].as_bool().unwrap_or(false))?;
+                Ok(json!({}))
+            }
+            // 本机的 magpie 网关在哪（AI 复刻用）：不用桌面端开着
+            "magpie" => match crate::web::magpie_gateway() {
+                Some(url) => Ok(json!({"url": url})),
+                None => Err(crate::errors::coded("MAGPIE_MISSING", "magpie not found")),
+            },
+            "web-sites" => {
+                let c = self.app().await.ok_or_else(not_running)?;
+                c.web_sites().await
+            }
+            // AI 复刻写工程：{asset, clear, files, copies}（字段不叫 id，原因见插件 background.js 的 web-open）
+            "site-project" => {
+                let c = self.app().await.ok_or_else(not_running)?;
+                c.site_project(&json!({"id": m["asset"], "clear": m["clear"], "files": m["files"], "copies": m["copies"]})).await
+            }
+            // 插件那边取消了（复刻整站录到一半点了「取消」）：暂存的马上删
+            "web-cancel" => {
+                crate::web::cancel(paths, m["session"].as_str().unwrap_or_default())?;
+                Ok(json!({}))
+            }
+            // 打开复刻的整站：桌面端起回放服务，回本机地址，插件在浏览器里开
+            "web-open" => {
+                let c = self.app().await.ok_or_else(not_running)?;
+                c.web_open(m["asset"].as_i64().unwrap_or(0)).await
+            }
+            // 交完了：桌面端放进素材库（桌面端没开时插件已经改存到下载文件夹，不会走到这里）
+            "web-import" => {
+                let c = self.app().await.ok_or_else(not_running)?;
+                c.web_import(&json!({"session": m["session"], "kind": m["kind"], "meta": m["meta"]})).await
             }
             _ => bail!("unknown message type {ty}"),
         }
@@ -1422,6 +1466,31 @@ mod tests {
     }
 
     /// 宿主转给桌面端的招呼：认出来的浏览器为准，认不出时用插件自己报的
+    /// 存网页：插件经宿主分块交文件（文字两块、缩略图 base64 一块），再让桌面端放进素材库
+    #[tokio::test]
+    async fn web_page_goes_through_host_into_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::portable(dir.path());
+        let core = crate::Core::open(crate::Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+        crate::api::serve(core.clone(), std::sync::Arc::new(|_| {})).await.unwrap();
+        let host = Host { paths: paths.clone(), sidecar_dir: None, browser: None };
+        let session = "5b1c2f0e-1111-2222-3333-444455556666";
+        host.handle("web-put", &json!({"session": session, "path": "page.html", "text": "<!DOCTYPE html><p>前半", "append": false})).await.unwrap();
+        host.handle("web-put", &json!({"session": session, "path": "page.html", "text": "后半</p>", "append": true})).await.unwrap();
+        host.handle("web-put", &json!({"session": session, "path": "thumb.jpg", "b64": "/9j/4AAQ", "append": false})).await.unwrap();
+        // 坏的路径、坏的会话编号都拒绝
+        assert!(host.handle("web-put", &json!({"session": session, "path": "../x.html", "text": "x"})).await.is_err());
+        assert!(host.handle("web-put", &json!({"session": "../../x", "path": "a.html", "text": "x"})).await.is_err());
+        let r = host.handle("web-import", &json!({"session": session, "kind": "page", "meta": {"title": "测试网页", "url": "https://example.com/a", "desc": "正文", "name": "测试网页"}})).await.unwrap();
+        let a = core.lib.get(r["id"].as_i64().unwrap()).unwrap().unwrap();
+        assert_eq!((a.kind.as_str(), a.title.as_str(), a.src.as_str()), ("page", "测试网页", "example.com"));
+        assert_eq!(std::fs::read_to_string(&a.path).unwrap(), "<!DOCTYPE html><p>前半后半</p>");
+        assert_eq!(std::fs::read(a.thumb.unwrap()).unwrap(), [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+        assert!(a.path.starts_with(&paths.documents));
+        // 网页和整站一起查
+        assert_eq!(core.lib.query(&crate::library::Query { kind: Some("web".into()), ..Default::default() }).unwrap().1, 1);
+    }
+
     #[tokio::test]
     async fn hello_carries_detected_browser() {
         let dir = tempfile::tempdir().unwrap();

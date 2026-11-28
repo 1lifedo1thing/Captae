@@ -1,7 +1,7 @@
 // 演示后端：素材库的命令。返回结构照真实后端写（apps/desktop/src-tauri/src/main.rs、library_cmds.rs，
 // 素材字段见 crates/captae-core/src/library.rs 的 Asset），界面拿到的东西和在 Captae 里一样。
 //
-// 演示数据：一共 128 条（和侧栏的数一致），最新的十几条是手写的：视频、音频、图片都有，
+// 演示数据：一共 130 条（和侧栏的数一致），最新的十几条是手写的：视频、音频、图片、存下的网页、复刻的整站都有，
 // YouTube 和哔哩哔哩的带网站字幕，X 和 blender.org 的没有；「Big Buck Bunny · 预告片」「Sintel_poster」两条的文件已经不在了。
 // 再往前的是按模板生成的，用来试翻页（一页 60 条）。下载页里已完成的四个任务就是这里的 128、127、126、125。
 //
@@ -96,6 +96,7 @@ function make(s: Seed): Asset {
 const MOV = "/Users/demo/Movies/Captae/";
 const MUS = "/Users/demo/Music/Captae/";
 const PIC = "/Users/demo/Pictures/Captae/";
+const DOC = "/Users/demo/Documents/Captae/";
 
 /** 手写的那十几条（最新的在前）。128–125 和下载页里已完成的四个任务一一对应 */
 function handmade(img: Img): Seed[] {
@@ -252,6 +253,36 @@ function handmade(img: Img): Seed[] {
       bytes: 21e6,
       thumb: img.edPlat,
       ago: 2 * DAY + 2 * HOUR + MIN,
+    },
+    // 插件存下的网页（extension/lib/snapshot.js）：缩略图是存的那一刻的画面
+    {
+      id: 129,
+      type: "page",
+      title: "Sintel · Durian Open Movie",
+      desc: "Sintel is an independently produced short film, made with free and open source software.",
+      url: "https://durian.blender.org/",
+      page: "https://durian.blender.org/",
+      src: "blender.org",
+      path: DOC + "Sintel · Durian Open Movie.html",
+      fmt: "HTML",
+      bytes: 3.4e6,
+      thumb: img.webSintel,
+      ago: 2 * DAY + 3 * HOUR,
+    },
+    // 插件复刻的整站（extension/lib/clone.js）：一个文件夹，fmt 是录了几页
+    {
+      id: 130,
+      type: "site",
+      title: "Durian Open Movie",
+      desc: "Sintel is an independently produced short film, made with free and open source software.",
+      url: "https://durian.blender.org/",
+      page: "https://durian.blender.org/",
+      src: "blender.org",
+      path: DOC + "Durian Open Movie 2026-11-25",
+      fmt: "6",
+      bytes: 48e6,
+      thumb: img.webSintel,
+      ago: 3 * DAY + 5 * HOUR,
     },
     {
       id: 119,
@@ -636,7 +667,8 @@ export const libraryHandlers: Record<string, MockHandler> = {
     startDemoTask(ctx);
     const all = [...lib(ctx).values()];
     let L = all;
-    if (q.kind) L = L.filter((a) => a.type === q.kind);
+    // web：插件存的网页和复刻的整站一起（和 library.rs 一样）
+    if (q.kind) L = L.filter((a) => (q.kind === "web" ? a.type === "page" || a.type === "site" : a.type === q.kind));
     if (q.site) L = L.filter((a) => a.src.toLowerCase() === String(q.site).toLowerCase());
     if (q.format) L = L.filter((a) => a.fmt.toUpperCase() === String(q.format).toUpperCase());
     if (q.days) L = L.filter((a) => a.created_at >= Date.now() - Number(q.days) * DAY);

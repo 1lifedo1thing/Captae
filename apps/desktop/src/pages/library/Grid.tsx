@@ -8,7 +8,7 @@ import { t } from "@/i18n";
 import { fileSrc } from "@/lib/bridge";
 import { FileIcon, SiteIcon } from "@/parts";
 import { useWave } from "./data";
-import { dayLabel, isAudio, isImage, isVideo, metaFmt, siteKey, siteName, type Asset } from "./model";
+import { dayLabel, isAudio, isImage, isVideo, isWeb, metaFmt, siteKey, siteName, type Asset } from "./model";
 
 /* ---------------- 波形 ---------------- */
 
@@ -57,7 +57,8 @@ function Img({ src }: { src: string }) {
 export function Cover({ a, bars = 32 }: { a: Asset; bars?: number }) {
   if (isAudio(a)) return <Wave a={a} bars={bars} />;
   const src = fileSrc(a.thumb) || (isImage(a) && a.exists ? fileSrc(a.path) : "");
-  if (src && (isVideo(a) || isImage(a))) return <Img key={src} src={src} />;
+  // 网页、整站的缩略图是存的那一刻的画面截图
+  if (src && (isVideo(a) || isImage(a) || isWeb(a))) return <Img key={src} src={src} />;
   return (
     <div className="lib-cover-file">
       <FileIcon fmt={a.fmt || "FILE"} size="lg" />

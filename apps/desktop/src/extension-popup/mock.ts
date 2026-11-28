@@ -97,6 +97,10 @@ export function createMock(q: URLSearchParams) {
   const answer = async (m: Msg): Promise<unknown> => {
     await new Promise((r) => setTimeout(r, 40));
     switch (m.t) {
+      // 演示里装着 magpie（「存下」菜单多一项「用 AI 复刻成可改的工程…」）；&nomagpie 时没装
+      case "magpie":
+        if (q.has("nomagpie")) throw Object.assign(new Error("magpie not found"), { code: "MAGPIE_MISSING" });
+        return { url: "http://127.0.0.1:3425" };
       case "state":
         return { conn, reason: conn === "broken" ? q.get("reason") || "exited" : undefined, items, dl, qual: {}, settings, login, page } satisfies State;
       case "login":

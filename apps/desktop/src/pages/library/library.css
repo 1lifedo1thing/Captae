@@ -99,6 +99,13 @@
 .lib-tile .cp-meta > :not(.u) {
   flex: none;
 }
+/* 网页、整站的缩略图是整屏截图：从顶上裁，标题和导航留在画面里 */
+.cp-tile-media[data-kind="page"] img,
+.cp-tile-media[data-kind="site"] img,
+.lib-preview[data-kind="page"] img,
+.lib-preview[data-kind="site"] img {
+  object-position: top center;
+}
 /* 缩略图读到以后淡入（0.3s ease-out，配方 j3）；网格里图多，只做透明度，不加模糊 */
 .cp-tile-media img {
   opacity: 0;

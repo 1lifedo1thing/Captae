@@ -72,6 +72,33 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 - 主目录新加的 `crates/captae-core/src/engine/remux.rs` 有三个测试把结果和本机 ffmpeg 精确比对（起点差 0.2 毫秒也算不过）：
   Mac 上的 ffmpeg 8.0 能过，Linux 容器里的 ffmpeg 4.4、9.0 和 GitHub 的 macOS 机器上各有不过的；2026-11-26 `ts_h264_aac` 改成起点允许差 2 毫秒（CI 上差 0.22 毫秒），另外两个照旧，在别的 ffmpeg 版本上不过时照这样改。
 
+## 存网页、复刻整站、用 AI 复刻（2026-11-28，分支 `page-capture`）
+
+起因：用户看了 open-design（nexu-io/open-design）的网页剪藏插件和 web-clone 技能，要 Captae 的插件也能把网页存下来、把整个网站复刻下来，
+复刻不好的时候经本机的 magpie 调模型重写。三块都参考了它们的思路，代码没有复制。计划和过程记录在维护者本机 `work/page-capture/`（`PLAN.md`、测试脚本、`out/` 里的截图和结果）。
+
+- **存网页**：右键「把这个网页存下来」、工具栏面板「这个网页」卡片右边「存下 › 存成网页」。整个网页定格成一个 .html（样式、图片、字体、视频和 canvas 当时的画面都在文件里，
+  网页自己的脚本全部去掉），断网用哪个浏览器都能打开。Captae 开着就放进素材库（新的素材种类 `page`，文件在「文稿 › Captae」），没开就存到浏览器的下载文件夹。
+  代码 `extension/lib/snapshot.js`、`content.js` 的 `savePage`、`crates/captae-core/src/web.rs`。
+- **复刻整站**：右键「复刻整站…」、面板「存下 › 复刻整站…」（要 Captae 开着）。开一个录制窗口，用 Chrome 的调试接口把打开网页时的每个请求原样录下来（可以连同链接到的同站网页，最多 30 页），
+  放进素材库（新的素材种类 `site`，一个文件夹）；打开时 Captae 在本机起回放服务，Service Worker 按录下的回答，原网站的脚本照样运行、断网也行。
+  代码 `extension/lib/clone.js`、`crates/captae-core/src/site.rs`。插件 manifest 加了 `debugger` 权限，录的时候浏览器顶上有「正在调试」的横条。
+- **用 AI 复刻成可改的工程**：插件页 `popup/ai.html`（源码 `apps/desktop/src/extension-popup/ai/`），只在找得到本机 magpie 时出现。选复刻过的网站、哪一页、magpie 里的模型，
+  模型照录下的整页截图和网页大纲（`extension/lib/outline.js`）写 `index.html` + `styles.css`，写进复刻文件夹的 `project/`，截图和原网页对照，差得多就再改，最多 3 轮。
+  用的是 magpie 里配的模型额度。素材库里有工程的整站可以预览、在访达中显示。
+- 素材库顶栏多一个「网页」分段（`page` 和 `site` 一起，查询时 `kind: web`）；AI 助手的 `library_query` 也认 `page`、`site`、`web`。做法见 DESIGN 第 8 节「存网页」「复刻整站」「用 AI 复刻」。
+- 测试：
+  - 存网页：本机测试网页 20 多种情况全对；apple.com、anthropic.com、openai.com、aside.com、hark.com、ambi.ai、reddit.com 各存一次、断网打开和原网页对照，第一屏一样，没有页面报错，文件 2–16 MB。
+  - 复刻整站：本机测试网站 21 项全过（接口数据、POST、跨域脚本和图片、懒加载、跳转、三页互相链接、没录的页、统计地址被挡）；anthropic.com、aside.com、ambi.ai、hark.com、apple.com
+    录下来断网回放，网站自己的脚本都在运行，没有页面报错，回放的页没有请求漏到网上。openai.com 在无界面的测试浏览器里第二次访问一律给人机验证页，没能录成（见下面「要真人做的」）。
+  - 用 AI 复刻：本机测试网站一轮就和原网页对上（差 0%）；aside.com 见 `work/page-capture/out/ai-*.json`。用的是 magpie 里的 `claude/claude-sonnet-5-5`。
+  - 都是用测试版（标识 `app.captae.dev.page`、测试数据目录、窗口藏着）走的插件 → 宿主 → 桌面端 → 素材库，没有碰正在用的 Captae 和浏览器。
+    `cargo test`、Windows 交叉编译检查、`tsc`、`i18n.py check --strict`、素材库演示构建的 47 + 11 项检查都通过。
+- 要真人在真浏览器里做的：碰到 Cloudflare 人机验证的网站（openai.com）复刻一次，在录制窗口里完成验证，看它接着录下来；在自己的 Chrome 里装插件把三个功能走一遍
+  （录制窗口、「正在调试」横条、AI 复刻截图时会闪一下的小窗口）。
+- 已知做不到：存网页存不下还没滚到的、无限滚动的下半截和关着的 Shadow DOM；复刻整站回放不了 WebSocket、别的网站的 iframe（挡掉）、依赖当前时间或登录后实时数据的内容、
+  没录到的交互；AI 复刻只做一页、只出静态 HTML / CSS，WebGL、视频只能放封面或色块。
+
 ## 目录
 
 ```

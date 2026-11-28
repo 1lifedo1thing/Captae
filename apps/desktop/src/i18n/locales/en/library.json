@@ -324,5 +324,22 @@
   "下载{lang}字幕": "Download {lang} subtitles",
   "提取声音": "Extract audio",
   "把语音转成文字": "Transcribe speech",
-  "导出{fmt}": "Export {fmt}"
+  "导出{fmt}": "Export {fmt}",
+  "网页§顶栏按类型筛选的分段控件": "Web pages",
+  "在浏览器中打开": "Open in browser",
+  "存于": "Saved",
+  "没有符合条件的网页": "No matching web pages",
+  "网页§一条素材的种类": "Web page",
+  "整站§一条素材的种类": "Website",
+  "复刻的网站没能打开": "Couldn't open the cloned site",
+  "打开定格版（原网站的代码回放不了时看它）": "Open snapshot (for when the site's own code can't be replayed)",
+  "整站 · {n} 页": {
+    "one": "Website · {n} page",
+    "other": "Website · {n} pages"
+  },
+  "这个复刻没有定格版": "This clone has no snapshot",
+  "页数": "Pages",
+  "AI 复刻的工程没能打开": "Couldn't open the AI-rebuilt project",
+  "在访达中显示 AI 复刻的工程": "Show AI-rebuilt project in Finder",
+  "预览 AI 复刻的工程": "Preview AI-rebuilt project"
 }
