@@ -1642,14 +1642,26 @@ pub(crate) mod testkit {
             cmd
         } else {
             let p = dir.join(name);
-            std::fs::write(&p, format!("#!/bin/sh\n{sh}\n")).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
+            write_script(&p, &format!("#!/bin/sh\n{sh}\n"));
             p
         }
+    }
+
+    /// 写一个能直接运行的脚本（权限 755）。在子进程里写，这个测试进程里不留这个文件的写入句柄：
+    /// 测试是多线程一起跑的，别的测试线程正好在起子进程时，会把写入句柄带进它的子进程（到 exec 之前那一小段），
+    /// 这时运行这个脚本，Linux 会报 Text file busy（ETXTBSY），测试偶发失败（2026-11-28 在 Ubuntu 22.04 上碰到过）
+    pub fn write_script(p: &Path, body: &str) {
+        use std::io::Write;
+        let mut c = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("cat > \"$1\" && chmod 755 \"$1\"")
+            .arg("sh")
+            .arg(p)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+        assert!(c.wait().unwrap().success(), "写不了脚本 {}", p.display());
     }
 
     fn ps_quote(p: &Path) -> String {
