@@ -1006,6 +1006,20 @@ export function createMock() {
 
   // 等界面画出来、下载页订阅了事件再发（截图时也要等一下）
   if (q.has("wait")) setTimeout(() => void core.login_open({ jobId: 27, kind: "login" }, ctx), STILL ? 400 : 1200);
+  // &subs：浏览器插件菜单「字幕」交来的字幕任务（core 的 subs 任务），正在下 / 好了 / 没下成各一条（下载页那一行截图用）
+  if (q.has("subs"))
+    setTimeout(() => {
+      const src = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+      const list: TaskStatus[] = [
+        { id: 950, kind: "subs", title: "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film", pct: 5, st: "run", src },
+        { id: 951, kind: "subs", title: "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film", pct: 100, st: "ok", src, result: { path: "/Users/demo/Movies/Captae/Big Buck Bunny.en.srt", file: "Big Buck Bunny.en.srt", lang: "en", cues: 112, assetId: 3 } },
+        { id: 952, kind: "subs", title: "Sintel - Open Movie by Blender Foundation", pct: 5, st: "err", src: "https://www.youtube.com/watch?v=eRsGyueVLvQ", err: "网站一时不让下字幕（请求太多），过一会儿再试" },
+      ];
+      for (const t of list) {
+        state.tasks.set(t.id, t);
+        emit({ type: "task", task: t });
+      }
+    }, STILL ? 300 : 900);
   if (q.has("notice"))
     setTimeout(
       () =>

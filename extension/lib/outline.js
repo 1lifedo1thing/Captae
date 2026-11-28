@@ -9,7 +9,7 @@
 const MAX_LINES = 2500;
 const MAX_TEXT = 300;
 const MAX_SVG = 30000;
-const SKIP = new Set(['script', 'style', 'noscript', 'template', 'link', 'meta', 'head', 'title', 'captae-ui', 'source', 'track', 'br', 'wbr']);
+const SKIP = new Set(['script', 'style', 'noscript', 'template', 'link', 'meta', 'head', 'title', 'captae-ui', 'captae-nb', 'source', 'track', 'br', 'wbr']);
 /* 记哪些样式：和父元素不一样时才写。值都是算好的（getComputedStyle） */
 const PROPS = [
   ['color', 'c'], ['background-color', 'bg'], ['font-family', 'ff'], ['font-size', 'fs'], ['font-weight', 'fw'], ['font-style', 'fst'],

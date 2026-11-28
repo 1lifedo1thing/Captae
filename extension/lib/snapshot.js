@@ -181,8 +181,8 @@ async function processTree(L, C, base, ctx, depth, job) {
     const l = L[i], c = C[i];
     if (!c) continue;
     const tag = l.localName;
-    // 脚本、Captae 自己的部件和注入的字体、只为加载服务的 link、网页自带的 base / 刷新 / CSP / 字符集（换成我们的）
-    if (tag === 'script' || tag === 'noscript' || tag === 'captae-ui' || tag === 'base') { drop.push(c); continue; }
+    // 脚本、Captae 自己的部件（右下角的 captae-ui、放进网站按钮那一排的 captae-nb）和注入的字体、只为加载服务的 link、网页自带的 base / 刷新 / CSP / 字符集（换成我们的）
+    if (tag === 'script' || tag === 'noscript' || tag === 'captae-ui' || tag === 'captae-nb' || tag === 'base') { drop.push(c); continue; }
     if (tag === 'meta') {
       const he = (l.getAttribute('http-equiv') || '').toLowerCase();
       if (l.hasAttribute('charset') || he === 'refresh' || he === 'content-security-policy' || he === 'content-type') { drop.push(c); continue; }

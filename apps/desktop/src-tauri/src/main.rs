@@ -575,6 +575,13 @@ fn main() {
             let on_focus: captae_core::api::OnFocus = std::sync::Arc::new(move |t: captae_core::api::FocusTarget| {
                 let h2 = h.clone();
                 let _ = h.run_on_main_thread(move || {
+                    // 插件「在访达中显示」下好的字幕：只在文件管理器里选中，不把 Captae 拿到前面
+                    if let Some(p) = &t.reveal {
+                        if let Err(err) = reveal_path(p) {
+                            tracing::info!("没能在文件管理器里显示 {}：{err}", p.display());
+                        }
+                        return;
+                    }
                     show_main(&h2);
                     if let Some(href) = t.href() {
                         go_to(&h2, &href);

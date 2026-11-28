@@ -327,5 +327,9 @@
   "素材库里没有这一条": "This item isn't in the Library",
   "这一页没有录下来": "This page wasn't recorded",
   "这个复刻里没有录到东西": "Nothing was recorded in this clone",
-  "这个浏览器打不开复刻的网站（它不支持 Service Worker，比如 Safari 的私密浏览）。": "This browser can't open cloned sites (it doesn't support Service Workers, as in Safari's private browsing)."
+  "这个浏览器打不开复刻的网站（它不支持 Service Worker，比如 Safari 的私密浏览）。": "This browser can't open cloned sites (it doesn't support Service Workers, as in Safari's private browsing).",
+  "不认识的字幕语言 {code}": "Unrecognized subtitle language {code}",
+  "这个视频在网站上没有这条字幕": "This video doesn't have that subtitle on the site",
+  "网站一时不让下字幕（请求太多），过一会儿再试": "The site is temporarily blocking subtitle downloads (too many requests). Try again in a moment",
+  "字幕": "Subtitles"
 }

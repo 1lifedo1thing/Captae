@@ -25,7 +25,8 @@ import { retried, revealJob, rowMenu, runFail, stopRecording } from "./act";
 import { errorText, etaOf, failInfo, isHls, probeSince, progress, recBusy, recLimit, segCount, tickOf, untitled, variantName, type View } from "./model";
 
 export const ROW_SPRING = { type: "spring", duration: 0.4, bounce: 0 } as const;
-const EXIT = { duration: 0.15, ease: [0.23, 1, 0.32, 1] } as const;
+export const ROW_EXIT = { duration: 0.15, ease: [0.23, 1, 0.32, 1] } as const;
+const EXIT = ROW_EXIT;
 
 /** 带进度条的几种状态共用一个 key：互换时进度条留在原地，只换下面的文字 */
 const swapKey = (v: View) => (v === "dl" || v === "pause" || v === "queue" || v === "starting" || v === "merge" ? "bar" : v);

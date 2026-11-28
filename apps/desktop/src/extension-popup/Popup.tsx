@@ -415,7 +415,7 @@ export function Popup() {
           )}
           <div className="xp-opts cp-group" role="group" aria-label={t("插件设置")}>
             <div className="cp-set-sw">
-              <Switch size="sm" placement="end" label={t("在视频旁边显示按钮")} checked={st.settings.inj} onChange={(e) => setOpt("inj", e.target.checked)} />
+              <Switch size="sm" placement="end" label={t("在网页上显示下载按钮")} checked={st.settings.inj} onChange={(e) => setOpt("inj", e.target.checked)} />
             </div>
             {st.login?.site && (
               <div className="cp-set-sw">

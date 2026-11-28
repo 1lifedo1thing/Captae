@@ -170,6 +170,9 @@ pub struct TaskStatus {
     /// 估计还要多少秒，算不出来时为空
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eta: Option<u64>,
+    /// 这个任务是对哪个网页做的（插件按网址下字幕的 subs 任务有）：下载列表那一行显示网站图标
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
 }
 
 #[derive(Clone)]
@@ -188,6 +191,17 @@ impl Reporter {
 
     pub fn pct(&self, p: f64) {
         self.update(p, None);
+    }
+
+    /// 记下这个任务是对哪个网页做的（马上发一次进度事件，界面马上看得到）
+    pub fn source(&self, url: &str) {
+        let s = {
+            let mut s = self.status.lock().unwrap();
+            s.src = Some(url.to_string());
+            s.clone()
+        };
+        self.core.tasks.record(&s);
+        self.core.emit(Event::Task { task: s });
     }
 
     /// 进度加说明：note 是给人看的一句话，eta 是估计剩余秒数。
@@ -265,7 +279,7 @@ impl Core {
         F: FnOnce(Reporter) -> Fut,
         Fut: std::future::Future<Output = Result<serde_json::Value>>,
     {
-        let st = TaskStatus { id, kind: kind.into(), title, asset_id, pct: 0.0, st: "run", result: None, err: None, note: None, eta: None };
+        let st = TaskStatus { id, kind: kind.into(), title, asset_id, pct: 0.0, st: "run", result: None, err: None, note: None, eta: None, src: None };
         self.tasks.record(&st);
         self.emit(Event::Task { task: st.clone() });
         let cancel = CancellationToken::new();

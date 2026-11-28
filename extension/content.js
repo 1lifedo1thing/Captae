@@ -73,6 +73,19 @@
   await setLang(S.lang || 'zh-CN').catch(() => {});
   hostEl.setAttribute('lang', lang());
 
+  /* 站点模块（lib/sites/）：网页上的视频属于哪条帖子。有模块的网站，视频一律按模块认出来的帖子交给 Captae，
+   * 不用标签页的网址（信息流里标签页的网址是首页、搜索页，帖子页上回复和引用里的视频也不是主帖的）。见 docs/DESIGN.md 第 8 节 */
+  const SITE_MODS = [[/(^|\.)youtube\.com$/, 'youtube'], [/(^|\.)(x|twitter)\.com$/, 'x'], [/(^|\.)(xiaohongshu|rednote)\.com$/, 'xhs'], [/(^|\.)bilibili\.com$/, 'bili'],
+    [/(^|\.)tiktok\.com$/, 'tiktok'], [/(^|\.)douyin\.com$/, 'douyin'], [/(^|\.)instagram\.com$/, 'instagram'], [/(^|\.)facebook\.com$/, 'facebook']];
+  const siteMod = (SITE_MODS.find(([re]) => re.test(location.hostname)) || [])[1];
+  let site = null;
+  if (siteMod) {
+    try { site = await import(chrome.runtime.getURL(`lib/sites/${siteMod}.js`)); } catch { /* 读不到就照旧按标签页 */ }
+  }
+  /* 调试开关（测试脚本在插件后台里设 chrome.storage.local 的 cxDebug）：认出来的帖子、比对结果写在 <video> 的 data-captae-* 上，测试从网页上读 */
+  let DEBUG = false;
+  try { DEBUG = !!(await chrome.storage.local.get('cxDebug')).cxDebug; } catch { /* 正式用的时候没有 */ }
+
   chrome.runtime.onMessage.addListener((m, _sender, reply) => {
     if (m.t === 'collect') { reply(domMedia()); return; }
     if (m.t === 'settings') { S = { ...S, ...m.s }; if (S.lang && S.lang !== lang()) setLang(S.lang).then(() => hostEl.setAttribute('lang', lang()), () => {}); scan(); }
@@ -533,6 +546,8 @@
     close() {
       this.closed = true;
       if (this.job != null) unwatch(this);
+      // 卡片关掉以后不再问进度：按钮回到平时的样子，下完以后下次扫描时查得到「下载过了」
+      postJob(this.info.post, null);
       clearTimeout(this.autoT);
       this.recTick(false);
       dockOut(this.mini ? this.cap : this.full);
@@ -615,6 +630,7 @@
       if (!j) {
         unwatch(this);
         // Captae 关掉又打开了：没下完的任务恢复成了新的任务（编号变了），在 Captae 里接着进行
+        postJob(this.info.post, null);
         if (this.isLost) return this.paint({ state: 'reopened' });
         return this.paint({ state: this.j && this.j.choose ? 'chosen' : 'gone' });
       }
@@ -639,6 +655,7 @@
         this.row.nm.title = j.title;
       }
       if (j.state === 'done' || j.state === 'failed') unwatch(this);
+      postJob(this.info.post, j);
       this.paint(j);
     }
     /** 按任务状态画：标题、小字、进度条、底部按钮 */
@@ -932,7 +949,7 @@
     { t: N_('整理好，放进剪贴板'), d: '', upto: 100 },
   ];
   let aiRun = null;
-  async function shareAI({ itemId, url, name, img, dur }) {
+  async function shareAI({ itemId, url, name, img, dur, check }) {
     endIntro();
     // 一次只准备一个：上一个还在跑就把它那张卡片抖到前面
     if (aiRun && !aiRun.over) {
@@ -979,6 +996,13 @@
     });
     paint(0);
     dockIn(el);
+    // 网页上的视频和这条帖子对不上（见 verify）：不发
+    if (check && !(await check)) {
+      run.over = true;
+      dockOut(el);
+      return noteCard(tr('没对上这条帖子'), tr('Captae 读到的视频和网页上的这个不是同一个，没有发给 AI。打开这条帖子再试。'), { tone: 'warn', ico: 'alert', ms: 5200 });
+    }
+    if (run.over) return;
     try {
       run.task = (await send({ t: 'share', itemId, url })).task;
     } catch (e) {
@@ -1079,10 +1103,9 @@
       if (menu && menu.v === v && menu.open) closeMenu(true);
       else openMenu(o, e.detail === 0);
     });
-    ai.addEventListener('click', async e => {
+    ai.addEventListener('click', e => {
       e.stopPropagation();
-      const m = await mediaOf(v);
-      shareAI({ ...(m.item ? { itemId: m.item.id } : { url: m.url }), name: m.name, img: m.img, dur: m.dur });
+      aiFor(v);
     });
     box.addEventListener('focusin', () => showBox(o, true));
     box.addEventListener('focusout', () => setTimeout(() => { if (!box.contains(root.activeElement)) hover(); }, 0));
@@ -1104,9 +1127,32 @@
    * - 整页交给下载引擎的网站（YouTube、B 站……）：页面本身
    * - 有 http 地址的直链：它自己（<source> 里有别的清晰度就一起列出来）
    * - blob: 播放器：这个标签页里嗅探到的 M3U8，都没有才退回页面地址 */
+  /** 这个视频属于哪条帖子：有站点模块的网站返回 {url, key, n, of, match…}，认不出是 null；没有模块的网站是 undefined（照旧按标签页） */
+  function ownerOf(v) {
+    if (!site) return undefined;
+    let o = null;
+    try { o = site.owner(v, location) || null; } catch { o = null; }
+    if (DEBUG) {
+      v.dataset.captaePost = o ? o.url : '';
+      v.dataset.captaeKey = o ? o.key || '' : '';
+      v.dataset.captaeN = o ? `${o.n}/${o.of}` : '';
+    }
+    return o;
+  }
+  const noHash = u => String(u || '').split('#')[0];
+
   async function mediaOf(v) {
     let item = null;
     try { item = await send({ t: 'tab-media' }); } catch { /* 后台不在 */ }
+    const own = ownerOf(v);
+    if (own === null) return { kind: 'unknown', url: '', name: '', img: v.poster || '', dur: isFinite(v.duration) && v.duration ? clock(v.duration) : '' };
+    if (own) {
+      const dur = isFinite(v.duration) && v.duration ? clock(v.duration) : '';
+      // 就是这个标签页的帖子（帖子页的主帖、看视频页）：用后台记着的那一条（面板那一行跟着显示进度，读过的清晰度也不用再读）
+      if (item && item.src === 'page' && noHash(item.url) === noHash(own.url)) return { kind: 'page', item, own, url: own.url, name: item.named ? item.name : pageTitle(), img: v.poster || item.img || pageImg(), dur: item.dur || dur };
+      const main = noHash(own.url) === noHash(location.href);
+      return { kind: 'page', own, url: own.url, name: main ? pageTitle() : '', img: v.poster || (main ? pageImg() : ''), dur };
+    }
     const isMain = v === mainVideo();
     const img = v.poster || (isMain ? pageImg() : '') || (item && item.img) || '';
     const name = isMain ? pageTitle() : document.title;
@@ -1140,20 +1186,50 @@
 
   /** 下载过没有：按钮上写「下载过了」，菜单最上面给「打开」 */
   async function checkGot(o) {
-    const key = location.href + '|' + (o.v.currentSrc || o.v.src || '');
+    if (!o.v) return;
+    const ow = ownerOf(o.v);
+    const key = (ow ? ow.url + '#' + ow.n : ow === null ? '?' : location.href) + '|' + (o.v.currentSrc || o.v.src || '');
     if (o.key === key) return;
     o.key = key;
     o.got = null;
-    o.label.textContent = tr('下载');
+    gotPaint(o);
     let m;
     try { m = await mediaOf(o.v); } catch { return; }
+    if (m.kind === 'unknown') return;
     const q = m.item ? { t: 'check', itemId: m.item.id } : m.alts && m.alts.length ? { t: 'check', urls: [m.url, ...m.alts.map(a => a.uri)] } : { t: 'check', url: m.url };
     const d = await send(q).catch(() => null);
     if (o.key !== key || !d || !d.found) return;
     o.got = d;
-    o.label.textContent = tr('下载过了');
+    gotPaint(o);
     // 字多了按钮变宽：重新贴到视频右上角，不往右边长出去
     place();
+  }
+
+  /** 把网页上的这个视频发给 AI：先认出是哪条帖子、交出去之前比一次（对不上不发，见 verify） */
+  async function aiFor(v) {
+    const m = await mediaOf(v);
+    if (m.kind === 'unknown') return noteCard(tr('没认出这个视频属于哪条帖子'), tr('打开这条帖子，在帖子页上再发给 AI。'), { tone: 'warn', ico: 'alert', ms: 4200 });
+    const check = m.own && m.own.key ? send(m.item ? { t: 'probe', itemId: m.item.id } : { t: 'probe', url: m.url }).then(p => verify(m, p).state !== 'mismatch', () => true) : null;
+    shareAI({ ...(m.item ? { itemId: m.item.id } : { url: m.url }), name: m.name, img: m.img, dur: m.dur, check });
+  }
+
+  /** 交出去之前比一次：下载引擎读这条帖子的地址拿回来的视频，是不是网页上的这一个（站点模块的 match 比编号或封面）。
+   *  返回 {state: 'ok' | 'mismatch' | 'unknown', entry}；多视频的帖子 entry 是对上的那一条（只下它）。
+   *  读回来没有编号（老版本的 Captae、网站不给）、网页上读不出编号时是 unknown，照旧交出去 */
+  function verify(m, p) {
+    const o = m && m.own;
+    if (!o || !o.key || !p) return { state: 'unknown' };
+    if (p.choose) {
+      const es = p.entries || [];
+      const r = es.map(e => o.match(e.id, e.thumb));
+      const hits = es.filter((_, i) => r[i] === true);
+      if (hits.length) return { state: 'ok', entry: hits.length === 1 ? hits[0] : hits.find(e => e.n === o.n) || hits[0] };
+      // 条目都对不上、列表本身的编号对上了（Instagram 多张的帖子：列表的编号是帖子的短编号）：就是这条帖子，交给 Captae 选
+      if (p.id != null && o.match(p.id, '') === true) return { state: 'ok' };
+      return { state: r.every(x => x === null) ? 'unknown' : 'mismatch' };
+    }
+    const r = o.match(p.id, p.thumbnail);
+    return { state: r === true ? 'ok' : r === false ? 'mismatch' : 'unknown' };
   }
 
   /* ---------------- 清晰度菜单（配方 f1 / l2） ---------------- */
@@ -1205,6 +1281,15 @@
     root.append(el);
     wireMenu(mm);
     place();
+    if (o.image) {
+      const own = site && site.note ? site.note(o.noteBox, location) : null;
+      const im = own && site.images ? site.images(o.noteBox) : null;
+      const meta = (site.imageMeta && site.imageMeta(o.noteBox)) || {};
+      mm.m = { kind: 'images', own, url: own ? own.url : '', list: im ? im.list : [], active: im ? im.active : undefined, name: meta.title || (own ? own.key : document.title), author: meta.author || '' };
+      if (DEBUG) o.host.dataset.captaeImages = `${own ? own.key : ''}|${mm.m.list.length}|${mm.m.active}`;
+      renderImages(mm, true);
+      return;
+    }
     const m = await mediaOf(o.v);
     if (menu !== mm) return;
     mm.m = m;
@@ -1236,7 +1321,8 @@
     return new Promise(res => {
       const im = new Image();
       im.referrerPolicy = 'no-referrer';
-      im.onload = () => res({ url: src, w: im.naturalWidth, h: im.naturalHeight });
+      // 太小的不算封面（B 站老视频读到的是 1×1 的透明图）
+      im.onload = () => res(im.naturalWidth >= 64 && im.naturalHeight >= 64 ? { url: src, w: im.naturalWidth, h: im.naturalHeight } : null);
       im.onerror = () => res(null);
       im.src = src;
       setTimeout(() => res(null), 6000);
@@ -1247,7 +1333,11 @@
     const { el, m } = mm;
     const had = el.contains(root.activeElement) ? root.activeElement.dataset.k : null;
     const kids = [];
-    const head = [mm.probe && mm.probe.choose ? '' : tr('这个视频'), m.dur].filter(Boolean).join(' · ');
+    if (mm.allSubs && mm.probe && (mm.probe.subs || []).length) return renderAllSubs(mm, had);
+    const what = m.own && m.own.quoted ? tr('引用的帖子 · @{user}', { user: m.own.user }) : tr('这个视频');
+    const head = [mm.probe && mm.probe.choose ? '' : what, m.dur].filter(Boolean).join(' · ');
+    const chk = m.kind === 'page' && mm.probe ? verify(m, mm.probe) : null;
+    if (DEBUG) mm.v.dataset.captaeCheck = chk ? chk.state + (chk.entry ? ':' + chk.entry.n : '') : m.kind === 'unknown' ? 'unknown-post' : '';
     if (mm.o.got) {
       const d = mm.o.got;
       kids.push(h('button', { class: 'cx-item got', attrs: { type: 'button', role: 'menuitem' }, data: { k: 'got' } },
@@ -1255,7 +1345,26 @@
       kids.push(h('div', { class: 'cx-sep', attrs: { role: 'separator' } }));
     }
     let opts = [];
-    if (mm.probe && mm.probe.choose) {
+    const warn = text => h('div', { class: 'cx-note', data: { tone: 'warn' }, style: 'margin:2px 4px 6px' }, icon('alert', 16), h('div', { class: 'grow', text }));
+    if (m.kind === 'unknown') {
+      // 有站点模块的网站上认不出这个视频是哪条帖子的：不拿标签页的网址去下（多半是首页、搜索页，会下错）
+      kids.unshift(h('div', { class: 'h' }, h('span', { class: 't', text: head })));
+      kids.push(warn(tr('没认出这个视频属于哪条帖子。打开这条帖子，在帖子页上再下。')));
+    } else if (chk && chk.state === 'mismatch') {
+      kids.unshift(h('div', { class: 'h' }, h('span', { class: 't', text: head })));
+      kids.push(warn(tr('没对上这条帖子：Captae 读到的视频和网页上的这个不是同一个。为了不下错，这里先不下载。')));
+      opts = [{ open: m.url, label: tr('在新标签页打开这条帖子'), sub: tr('到帖子页上再下'), size: '' }];
+    } else if (mm.probe && mm.probe.choose && chk && chk.entry && !mm.o.multi) {
+      // 多视频的帖子：鼠标停着的就是其中一个，只下它；要别的交给 Captae 选
+      const e = chk.entry, n = (mm.probe.entries || []).length;
+      kids.unshift(h('div', { class: 'h' }, h('span', { class: 't', text: [tr('这条帖子里的第{k}个视频（共{n}个）', { k: e.n, n }), e.dur ? clock(e.dur) : ''].filter(Boolean).join(' · ') })));
+      const ch = q => e.item ? { q, item: e.item } : { q, uri: e.url };
+      opts = [
+        { ch: ch('best'), label: tr('最清晰'), fmt: 'MP4', size: '', rec: true },
+        { ch: ch('audio'), label: tr('只要声音'), fmt: 'MP3', size: '' },
+        { ch: { q: 'best' }, label: tr('在 Captae 里选要下的'), sub: tr('交给 Captae，列出全部视频，选好再下'), size: '', choose: true, sep: true },
+      ];
+    } else if (mm.probe && mm.probe.choose) {
       const n = (mm.probe.entries || []).length;
       kids.unshift(h('div', { class: 'h' }, h('span', { class: 't', text: n > 1 ? tr('这里有{n}个视频', { n }) : tr('这是一个播放列表') })));
       opts = [{ ch: { q: 'best' }, label: tr('在 Captae 里选要下的'), sub: tr('交给 Captae，列出全部视频，选好再下'), size: '', choose: true }];
@@ -1275,12 +1384,15 @@
         opts = f && ['drm', 'unavailable', 'no_media'].includes(f.code) ? [] : [{ ch: { q: 'best' }, label: tr('仍然交给 Captae'), sub: tr('按最清晰的下载'), size: '' }];
       } else {
         opts = menuOptions(m, mm.probe);
+        opts.push(...subOptions(mm.probe, false));
       }
     }
-    if (mm.cover && !(mm.probe && mm.probe.choose)) opts.push({ cover: mm.cover.url, label: tr('封面图'), size: mm.cover.w ? `${mm.cover.w}×${mm.cover.h}` : '', sep: true });
+    if (mm.cover && !(mm.probe && mm.probe.choose) && m.kind !== 'unknown' && !(chk && chk.state === 'mismatch')) opts.push({ cover: mm.cover.url, label: tr('封面图'), size: mm.cover.w ? `${mm.cover.w}×${mm.cover.h}` : '', sep: true });
+    if (mm.o.native && m.kind !== 'unknown' && !(chk && chk.state === 'mismatch')) opts.push({ ai: true, label: tr('发给 AI'), size: '', sep: true });
     mm.opts = opts;
     opts.forEach((o, k) => {
       if (o.sep) kids.push(h('div', { class: 'cx-sep', attrs: { role: 'separator' } }));
+      if (o.head) { kids.push(h('div', { class: 'h' }, h('span', { class: 't', text: o.head }))); return; }
       const l = h('span', { class: 'l' }, h('span', { text: o.label }), o.fmt ? h('small', { text: o.fmt }) : null, o.rec ? h('span', { class: 'rec', text: tr('推荐') }) : null);
       const body = o.sub ? h('span', null, l, h('span', { class: 'sub', text: o.sub })) : l;
       kids.push(h('button', { class: 'cx-item', attrs: { type: 'button', role: 'menuitem' }, data: { k } }, body, h('span', { class: 'size', text: o.size || '' })));
@@ -1300,6 +1412,269 @@
     }
   }
 
+  /* 小红书图文笔记的菜单：「全部 N 张原图」「只下这一张」（只有一张时就是「原图」）。图片不交给 Captae 的下载引擎（引擎不下图片帖），
+   * 后台取原图（不带 cookie 和来源，和存成 Markdown 取图一样），几张打成一个不压缩的 zip，存到浏览器的下载文件夹 */
+  function renderImages(mm, first) {
+    const { el, m } = mm;
+    const n = m.list.length;
+    const note = siteMod === 'xhs';
+    const kids = [h('div', { class: 'h' }, h('span', { class: 't', text: n ? (note ? tr('这篇笔记 · {n}张图', { n }) : tr('这条帖子 · {n}张图', { n })) : (note ? tr('这篇笔记') : tr('这条帖子')) }))];
+    let opts = [];
+    if (!m.own) kids.push(h('div', { class: 'cx-note', data: { tone: 'warn' }, style: 'margin:2px 4px 6px' }, icon('alert', 16), h('div', { class: 'grow', text: note ? tr('没认出这是哪篇笔记。打开这篇笔记，在笔记页上再下。') : tr('没认出这是哪条帖子。打开这条帖子，在帖子页上再下。') })));
+    else if (!n) kids.push(h('div', { class: 'cx-note', data: { tone: 'warn' }, style: 'margin:2px 4px 6px' }, icon('alert', 16), h('div', { class: 'grow', text: note ? tr('这篇笔记里没找到图片。') : tr('这条帖子里没找到图片。') })));
+    else if (n === 1) opts = [{ imgs: [0], label: tr('原图'), sub: m.list[0].live ? tr('连实况图的视频一起') : '', rec: true }];
+    else if (m.active != null) opts = [
+      { imgs: m.list.map((_, i) => i), label: tr('全部{n}张原图', { n }), sub: tr('打成一个 .zip'), rec: true },
+      { imgs: [m.active], label: tr('只下这一张'), sub: tr('第{k}张，正在看的这张', { k: m.active + 1 }) },
+    ];
+    // 网页上看不出正在看哪一张（X 的信息流）：每一张列一行
+    else opts = [
+      { imgs: m.list.map((_, i) => i), label: tr('全部{n}张原图', { n }), sub: tr('打成一个 .zip'), rec: true },
+      ...m.list.map((_, i) => ({ imgs: [i], label: tr('第{k}张§图片帖菜单里单独下其中一张', { k: i + 1 }), sep: i === 0 })),
+    ];
+    mm.opts = opts;
+    opts.forEach((o, k) => {
+      if (o.sep) kids.push(h('div', { class: 'cx-sep', attrs: { role: 'separator' } }));
+      const l = h('span', { class: 'l' }, h('span', { text: o.label }), o.rec ? h('span', { class: 'rec', text: tr('推荐') }) : null);
+      kids.push(h('button', { class: 'cx-item', attrs: { type: 'button', role: 'menuitem' }, data: { k } }, o.sub ? h('span', null, l, h('span', { class: 'sub', text: o.sub })) : l, h('span', { class: 'size' })));
+    });
+    el.replaceChildren(...kids);
+    place();
+    if (first) {
+      const target = el.querySelector('[data-k]');
+      if (el.dataset.instant != null && target) target.focus({ preventScroll: true });
+      else el.focus({ preventScroll: true });
+    }
+  }
+  /** 按文件头认格式（服务器给的类型常常是 application/octet-stream）：jpg / png / gif / webp / heic / avif / mp4 / mov，认不出是 '' */
+  function fileExt(b) {
+    if (!b || b.length < 12) return '';
+    if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'png';
+    if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'gif';
+    const s = (i, n) => String.fromCharCode(...b.subarray(i, i + n));
+    if (s(0, 4) === 'RIFF' && s(8, 4) === 'WEBP') return 'webp';
+    if (s(4, 4) === 'ftyp') {
+      const brand = s(8, 4);
+      if (/^(heic|heix|heim|heis|mif1|msf1|hevc)$/.test(brand)) return 'heic';
+      if (/^avi[fs]$/.test(brand)) return 'avif';
+      if (brand === 'qt  ') return 'mov';
+      return 'mp4';
+    }
+    return '';
+  }
+  /** 下载图文笔记的图（idx：第几张，从 0 开始）。一张直接存，几张打成 zip（01.png、02.jpg…，实况图的视频是 01.mp4） */
+  async function saveImages(m, idx) {
+    const pick = idx.map(i => ({ ...m.list[i], n: i + 1 }));
+    if (!pick.length) return;
+    const el = card();
+    let stop = false;
+    const status = h('span');
+    el.append(
+      topBar(tr('正在下载图片'), { mark: icon('image', 18), onX: () => { stop = true; dockOut(el); }, xLabel: tr('取消') }).el,
+      mediaRow(m.name, [m.author, host(location.href)].filter(Boolean).join(' · '), pick[0].shown, 'image').el,
+      h('div', { class: 'cx-wait' }, spinner(), status));
+    el._busy = true;
+    dockIn(el);
+    const jobs = [];
+    for (const p of pick) {
+      jobs.push({ base: String(p.n).padStart(2, '0'), urls: [p.url, p.jpg, p.shown].filter((u, i, a) => u && a.indexOf(u) === i) });
+      if (p.live) jobs.push({ base: String(p.n).padStart(2, '0'), urls: [p.live], live: true });
+    }
+    const files = [];
+    let next = 0, done = 0, bad = 0;
+    const one = async () => {
+      while (next < jobs.length && !stop) {
+        const j = jobs[next++];
+        // 依次试原图、原图的 JPEG、显示的那一档：HEIC 很多软件打不开，有 JPEG 就用 JPEG，都没有才存 HEIC
+        let got = null, heic = null;
+        for (const u of j.urls) {
+          try {
+            const data = bytesOf(await send({ t: 'fetch-data', url: u }));
+            const ext = fileExt(data);
+            if (ext === 'heic' && !j.live) { heic = heic || { name: `${j.base}.heic`, data, ext }; continue; }
+            if (ext) { got = { name: `${j.base}.${ext}`, data, ext }; break; }
+          } catch { /* 这一档取不到：换下一档 */ }
+        }
+        got = got || heic;
+        if (got) files.push(got);
+        else if (!j.live) bad++;
+        done++;
+        status.textContent = tr('正在下载图片 {done}/{n}', { done, n: jobs.length });
+      }
+    };
+    status.textContent = tr('正在下载图片 {done}/{n}', { done: 0, n: jobs.length });
+    try {
+      await Promise.all([one(), one(), one(), one()]);
+      if (stop) return;
+      if (!files.length) {
+        dockOut(el);
+        return noteCard(tr('图片没取到'), tr('小红书的图片服务器没有回应，过一会儿再试。'), { tone: 'warn', ico: 'alert', ms: 5200 });
+      }
+      const A = await lib('article');
+      // 从几张里只下一张：名字后面带上是第几张
+      const name = A.safeName(m.name) + (pick.length === 1 && m.list.length > 1 ? ` (${pick[0].n})` : '');
+      files.sort((a, b) => a.name.localeCompare(b.name));
+      let file;
+      if (files.length === 1) {
+        file = `${name}.${files[0].ext}`;
+        saveFile(new Blob([files[0].data]), file);
+      } else {
+        const { zip } = await lib('zip');
+        file = `${name}.zip`;
+        saveFile(zip(files.map(f => ({ name: f.name, data: f.data }))), file);
+      }
+      el._busy = false;
+      el.replaceChildren(
+        topBar(tr('图片下载好了'), { mark: doneMark(true, 18), tone: 'ok', onX: () => dockOut(el) }).el,
+        note('ok', 'done', tr('「{file}」在浏览器的下载文件夹里。', { file })),
+        bad ? note('warn', 'alert', tr('有{n}张没取到，其余的已经存好。', { n: bad })) : null);
+      autoClose(el, 7000);
+    } catch (e) {
+      dockOut(el);
+      problem(e, () => saveImages(m, idx));
+    }
+  }
+
+  /* ---------------- 字幕（菜单里「字幕」那一节，docs/DESIGN.md 第 8 节） ----------------
+   * 读清晰度时 Captae 顺便带回字幕列表（人工字幕全列，自动字幕只列原始语言；YouTube 机翻的语言常被 429 拦，不列）。
+   * 先放 3 条：界面语言、视频原语言、英文，同一种语言人工的在前；其余收进「更多字幕（N 种）」，点开在同一个菜单里换成完整列表。
+   * 设置里填了翻译接口时多一条「翻译成（界面语言）」：先下原语言的字幕再翻。界面语言已经有人工字幕时不给。 */
+  const langBase = c => String(c || '').split(/[-_]/)[0].toLowerCase();
+  /* 字幕的名字按界面语言写（浏览器自带的语言名，yt-dlp 给的是英文「Chinese (China)」）；认不出的用 yt-dlp 给的名字 */
+  let dn = null;
+  const subName = t => {
+    const code = String(t.code || '').replace(/-orig$/, '');
+    try {
+      if (!dn || dn.lang !== lang()) dn = { lang: lang(), f: new Intl.DisplayNames([lang()], { type: 'language' }) };
+      const n = dn.f.of(code);
+      if (n && n !== code) return n;
+    } catch { /* 不是合法的语言代码 */ }
+    return t.name || t.code;
+  };
+  /* 中文分简繁：界面是简体时 zh-Hans、zh-CN、zh-SG 排前面，繁体时 zh-Hant、zh-TW、zh-HK、zh-MO 排前面 */
+  const HANT = /^zh[-_](hant|tw|hk|mo)\b/i;
+  function subOrder(list, vlang) {
+    const ui = langBase(lang()), v = langBase(vlang);
+    const uiHant = /^zh-TW$/i.test(lang());
+    const score = t => {
+      const b = langBase(t.code);
+      if (b === ui) return b === 'zh' && HANT.test(t.code) !== uiHant ? 0.5 : 0;
+      return v && b === v ? 1 : b === 'en' ? 2 : 3;
+    };
+    return list.map((t, i) => ({ t, i })).sort((a, b) => score(a.t) - score(b.t) || (a.t.auto - b.t.auto) || a.i - b.i).map(x => x.t);
+  }
+  /** 菜单里先放的 3 条：一种语言只放一条（不然中国、香港、台湾三种中文就占满了），不够 3 种再按顺序补 */
+  function subTop(order) {
+    const seen = new Set(), top = [];
+    for (const t of order) { const b = langBase(t.code); if (!seen.has(b)) { seen.add(b); top.push(t); } if (top.length === 3) break; }
+    for (const t of order) { if (top.length === 3) break; if (!top.includes(t)) top.push(t); }
+    return top;
+  }
+  const subItem = t => ({ track: t, label: subName(t), fmt: 'SRT', sub: t.auto ? tr('自动生成') : '' });
+  function subOptions(p, all) {
+    const list = (p && p.subs) || [];
+    if (!list.length) return [];
+    const order = subOrder(list, p.lang);
+    const out = [];
+    if (!all) out.push({ head: tr('字幕'), sep: true });
+    out.push(...(all ? order : subTop(order)).map(subItem));
+    if (!all && order.length > 3) out.push({ more: true, label: tr('更多字幕（{n} 种）', { n: order.length - 3 }) });
+    const ui = langBase(lang());
+    if (p.canTranslate && !list.some(t => !t.auto && langBase(t.code) === ui)) {
+      const from = order.find(t => p.lang && langBase(t.code) === langBase(p.lang)) || order[0];
+      out.push({ track: from, translate: true, label: tr('翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）'), fmt: 'SRT', sub: tr('先下{name}，再用你在设置里填的翻译接口翻', { name: subName(from) }) });
+    }
+    return out;
+  }
+  /** 完整的字幕列表：最上面「返回」回到清晰度那一页 */
+  function renderAllSubs(mm, had) {
+    const { el } = mm;
+    const n = mm.probe.subs.length;
+    const opts = [{ back: true, label: tr('返回') }, { head: tr('全部字幕（{n} 种）', { n }), sep: true }, ...subOptions(mm.probe, true)];
+    mm.opts = opts;
+    const kids = [];
+    opts.forEach((o, k) => {
+      if (o.sep) kids.push(h('div', { class: 'cx-sep', attrs: { role: 'separator' } }));
+      if (o.head) { kids.push(h('div', { class: 'h' }, h('span', { class: 't', text: o.head }))); return; }
+      if (o.back) {
+        const ch = icon('chevron', 16);
+        ch.style.transform = 'rotate(90deg)';
+        kids.push(h('button', { class: 'cx-item', attrs: { type: 'button', role: 'menuitem' }, data: { k } }, h('span', { class: 'l' }, ch, h('span', { text: o.label })), h('span', { class: 'size' })));
+        return;
+      }
+      const l = h('span', { class: 'l' }, h('span', { text: o.label }), o.fmt ? h('small', { text: o.fmt }) : null);
+      kids.push(h('button', { class: 'cx-item', attrs: { type: 'button', role: 'menuitem' }, data: { k } }, o.sub ? h('span', null, l, h('span', { class: 'sub', text: o.sub })) : l, h('span', { class: 'size' })));
+    });
+    el.replaceChildren(...kids);
+    place();
+    if (had != null) el.querySelector(`[data-k="${had}"]`)?.focus({ preventScroll: true });
+  }
+  /* 「在访达中显示」这一类按系统说（和桌面端 lib/os.ts 的 REVEAL 一样） */
+  const revealLabel = () => OS === 'mac' ? tr('在访达中显示') : OS === 'win' ? tr('在文件资源管理器中显示') : tr('在文件管理器中显示');
+  /** 下一条字幕：交给 Captae 的后台任务（种类 subtitle），右下角卡片跟着任务进度，和「发给 AI」一样轮询 */
+  async function startSubs(m, t, translate) {
+    endIntro();
+    const el = card();
+    let over = false, task = null, timer = 0;
+    const cancel = () => {
+      if (over) return;
+      over = true;
+      clearInterval(timer);
+      if (task) send({ t: 'task-cancel', id: task }).catch(() => {});
+      dockOut(el);
+    };
+    const status = h('span');
+    const what = translate ? tr('翻译成中文§字幕翻译成界面语言：每种语言都写「翻译成这种语言」（英文 Translate to English）') : subName(t) + (t.auto ? ' · ' + tr('自动生成') : '');
+    el.append(
+      topBar(tr('正在下载字幕'), { mark: icon('doc', 18), onX: cancel, xLabel: tr('取消') }).el,
+      mediaRow(m.name || tr('这条帖子的视频'), [what, 'SRT'].join(' · '), m.img).el,
+      h('div', { class: 'cx-wait' }, spinner(), status));
+    status.textContent = tr('正在下载字幕…');
+    el._busy = true;
+    el._close = cancel;
+    dockIn(el);
+    try {
+      task = (await send({ t: 'subs', url: m.url, code: t.code, title: m.name || '', translate })).task;
+    } catch (e) {
+      over = true;
+      dockOut(el);
+      return problem(e, () => startSubs(m, t, translate));
+    }
+    if (over) { send({ t: 'task-cancel', id: task }).catch(() => {}); return; }
+    timer = setInterval(async () => {
+      if (over || !el.isConnected) return clearInterval(timer);
+      let st;
+      try { st = await send({ t: 'task', id: task }); } catch { return; }
+      if (over || !st) return;
+      if (st.st === 'run') {
+        // pct 是 0–100（下好原文字幕是 30）
+        if (translate && st.pct >= 30) status.textContent = tr('正在翻译…');
+        return;
+      }
+      over = true;
+      clearInterval(timer);
+      el._busy = false;
+      if (st.st === 'cancel') return dockOut(el);
+      if (st.st !== 'ok') {
+        dockOut(el);
+        return noteCard(tr('字幕没下成'), st.err || tr('没办成'), { tone: 'warn', ico: 'alert', ms: 6500 });
+      }
+      const r = st.result || {};
+      const cp = btn(tr('复制文字'), () => copyText(r.text || '', cp), { ico: icon('copy', 14) });
+      const see = btn(revealLabel(), () => open({ task }), { primary: true });
+      el.replaceChildren(
+        topBar(tr('字幕下载好了'), { mark: doneMark(true, 18), tone: 'ok', onX: () => dockOut(el) }).el,
+        note('ok', 'done', r.assetId != null
+          ? tr('「{file}」放在视频旁边，文字也写进了 Captae 里的这条素材。', { file: r.file || '' })
+          : tr('「{file}」在 Captae 的保存位置里。', { file: r.file || '' })),
+        h('div', { class: 'cx-foot' }, r.text ? cp : null, see));
+      if (DEBUG) el.dataset.captaeSubs = JSON.stringify({ file: r.file, lang: r.lang, cues: r.cues, path: r.path });
+      focusIfKey(see);
+      autoClose(el, 9000);
+    }, TICK);
+  }
+
   function wireMenu(mm) {
     const { el } = mm;
     el.addEventListener('click', e => {
@@ -1309,14 +1684,24 @@
       const m = mm.m;
       if (b.dataset.k === 'got') { closeMenu(byKey); open({ asset: mm.o.got.assetId }); return; }
       const o = mm.opts[+b.dataset.k];
+      if (o && (o.more || o.back)) {
+        mm.allSubs = !!o.more;
+        renderMenu(mm);
+        mm.el.querySelector('[data-k]')?.focus({ preventScroll: true });
+        return;
+      }
       closeMenu(byKey);
       if (!o) return;
+      if (o.open) { window.open(o.open, '_blank', 'noopener'); return; }
+      if (o.ai) { aiFor(mm.v); return; }
+      if (o.track) { startSubs(m, o.track, !!o.translate); return; }
+      if (o.imgs) { saveImages(m, o.imgs); return; }
       if (o.cover) {
         startDownload({ url: o.cover }, {}, { name: tr('{name} · 封面图', { name: m.name }), img: o.cover, kind: 'image', label: tr('封面图'), size: o.size });
         return;
       }
       if (o.ch.q && o.ch.q !== 'audio') send({ t: 'settings', patch: { qpref: o.ch.q } }).catch(() => {});
-      const info = { name: m.name, img: m.img, label: o.choose ? '' : o.ch.q === 'audio' ? tr('只要声音 · MP3') : [o.label, o.fmt].filter(Boolean).join(' '), size: o.size };
+      const info = { post: m.own ? m.url : '', name: m.name || (m.own ? tr('这条帖子的视频') : ''), img: m.img, label: o.choose ? '' : o.ch.q === 'audio' ? tr('只要声音 · MP3') : [o.label, o.fmt].filter(Boolean).join(' '), size: o.size };
       const target = m.item ? { itemId: m.item.id } : { url: o.ch.uri || m.url };
       // 菜单上已经说了「下载过了」，用户还是选了一档：就是要再下一次
       startDownload(target, o.ch, info, !!mm.o.got);
@@ -1330,7 +1715,15 @@
     el.addEventListener('keydown', e => {
       const items = [...el.querySelectorAll('[data-k]')];
       const i = items.indexOf(root.activeElement);
-      const go = j => { e.preventDefault(); items[(j + items.length) % items.length]?.focus({ preventScroll: true }); };
+      // 焦点换到的那一项要在菜单里看得见（菜单限高滚动时；focus 用了 preventScroll，网页不会跟着滚）
+      const go = j => {
+        e.preventDefault();
+        const it = items[(j + items.length) % items.length];
+        if (!it) return;
+        it.focus({ preventScroll: true });
+        if (it.offsetTop < el.scrollTop + 6) el.scrollTop = it.offsetTop - 6;
+        else if (it.offsetTop + it.offsetHeight > el.scrollTop + el.clientHeight - 6) el.scrollTop = it.offsetTop + it.offsetHeight - el.clientHeight + 6;
+      };
       if (e.key === 'ArrowDown') go(i + 1);
       else if (e.key === 'ArrowUp') go(i < 0 ? -1 : i - 1);
       else if (e.key === 'Home') go(0);
@@ -1356,6 +1749,214 @@
     hover();
   }
 
+  /* ---------------- 放进网站操作栏的下载按钮（站点模块的 slots，docs/DESIGN.md 第 8 节） ----------------
+   * 按钮在网站自己的 DOM 里（<captae-nb>，封闭的 Shadow DOM，网站的样式进不来），样子照旁边的按钮（站点模块的 CSS）；点开是同一个清晰度菜单。
+   * 有它的视频不再出浮动按钮组（一条帖子几个视频时除外：每个视频上的浮动按钮组只下那一个）。找不到操作栏时什么都不加，浮动按钮组照旧。
+   * 网站重绘（YouTube、X 换内容时会重建操作栏）后每次扫描都重新放回去。 */
+  const natives = new Map(); // 操作栏元素 → 按钮
+  let covered = new Set(); // 有原生按钮的视频：不出浮动按钮组
+  const postJobs = new Map(); // 帖子地址 → {p, busy}：按钮上的进度环
+  /* 所有网站共用的部分；动效（docs/MOTION.md）：悬停颜色 120ms ease；图标换状态（下载 → 进度 → 下载过了）100ms，新图标 scale .5 + 4px 模糊进来（配方 c7），
+   * 减少动效时只淡入、进度环的呼吸点停住。按钮一直在操作栏里，没有进场动画 */
+  const NB_BASE = `
+:host { --accent: currentColor; }
+.b { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; transition: color 120ms ease, background-color 120ms ease; }
+.b .c { transition: background-color 120ms ease; }
+.b:focus-visible { outline: 2px solid rgba(0, 122, 255, 0.55); outline-offset: 2px; }
+.b.x { --accent: rgb(29, 155, 240); }
+.b.bili { --accent: #00aeec; }
+.b.xhs { --accent: #ff2442; }
+/* 竖的一列、横的一排：图标大小、字、颜色、阴影都照旁边那一项（nbTheme 从网页上量了写进变量）；悬停稍微淡一点（这几个网站自己的就是这样） */
+.b.col, .b.row { color: var(--c, currentColor); font: var(--fw, 400) var(--fs, 12px) / var(--lh, normal) var(--ff, system-ui, sans-serif); text-shadow: var(--ts, none); white-space: nowrap; transition: opacity 120ms ease; }
+.b.col { flex-direction: column; gap: var(--g, 4px); width: 100%; height: 100%; }
+.b.row { flex-direction: row; gap: var(--g, 6px); }
+.b.col .ico, .b.col .ico > svg, .b.row .ico, .b.row .ico > svg { width: var(--isz, 24px); height: var(--isz, 24px); }
+.b.col .ico > svg:not(.cx-ring), .b.row .ico > svg:not(.cx-ring) { filter: var(--fx, none); }
+/* 图标外面那一圈底（Facebook Reels 是深灰的圆）：照旁边那一项量的大小、圆角、底色；没有就不占地方 */
+.b.col .c, .b.row .c { display: flex; align-items: center; justify-content: center; flex: none; width: var(--cw, auto); height: var(--chh, auto); border-radius: var(--cr, 0); background-color: var(--cb, transparent); }
+.b.col .t[hidden], .b.row .t[hidden] { display: none; }
+.b.col[aria-expanded="true"], .b.row[aria-expanded="true"] { opacity: 0.75; }
+@media (hover: hover) and (pointer: fine) {
+  .b.col:hover, .b.row:hover { opacity: 0.75; }
+}
+.ico { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+svg { display: block; flex: none; }
+.ico svg.cx-ring { transform: scale(0.8); }
+.ico[data-swap] > * { animation: nb-in 100ms cubic-bezier(0.23, 1, 0.32, 1); }
+@keyframes nb-in { from { opacity: 0; transform: scale(0.5); filter: blur(4px); } }
+.cx-ring .fg { transition: stroke-dasharray 900ms linear; }
+.cx-ring[data-busy] .fg { display: none; }
+.cx-ring:not([data-busy]) .dot { display: none; }
+.cx-ring .dot { animation: nb-pulse 1s cubic-bezier(0.645, 0.045, 0.355, 1) infinite alternate; }
+@keyframes nb-pulse { from { opacity: 0.45; } to { opacity: 1; } }
+@keyframes nb-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ico[data-swap] > * { animation-name: nb-fade; }
+  .cx-ring .dot { animation: none; }
+}
+`;
+  function nbIcon(style, done, fill) {
+    if (style === 'yt') return logo(20);
+    if (style === 'bili' || fill) return icon(done ? 'dlFillDone' : 'dlFill', 28);
+    return icon(done ? 'dlDone' : 'dlLine', style === 'x' ? 19 : 24, style === 'x' ? 2 : 1.8);
+  }
+  function nbMake(s) {
+    const host = document.createElement('captae-nb');
+    if (s.hostClass) host.className = s.hostClass;
+    const sr = host.attachShadow({ mode: 'closed' });
+    const st = document.createElement('style');
+    st.textContent = NB_BASE + (site.CSS || '');
+    const ico = h('span', { class: 'ico' });
+    const label = ['yt', 'shorts', 'bili', 'col', 'row'].includes(s.style) ? h('span', { class: 't' }) : null;
+    const kids = s.style === 'yt' ? [ico, label, h('span', { class: 'chev' }, icon('chevron', 16))]
+      : s.style === 'shorts' || s.style === 'col' || s.style === 'row' ? [h('span', { class: 'c' }, ico), label]
+      : label ? [ico, label] : [ico];
+    const btn = h('button', { class: 'b ' + s.style, attrs: { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' } }, ...kids);
+    sr.append(st, btn);
+    const nb = { host, box: host, dl: btn, ico, label, native: true, style: s.style, fill: s.icon === 'fill', image: !!s.image, v: null, url: '', got: null, key: '', st: '' };
+    // 网站在帖子、操作栏上的点击和快捷键收不到（X 点帖子任何地方都会打开帖子页）
+    for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'keydown', 'keyup']) btn.addEventListener(ev, stopEv);
+    btn.addEventListener('click', e => {
+      if (menu && menu.o === nb && menu.open) closeMenu(true);
+      else openMenu(nb, e.detail === 0);
+    });
+    nbPaint(nb);
+    return nb;
+  }
+  /** 放到站点模块说的位置；已经在那里就不动（不然网页每变一次都会多一次变动、再扫一次） */
+  function nbPlace(nb, s) {
+    const el = nb.host;
+    const ok = el.parentElement === s.parent && (s.first ? s.parent.firstElementChild === el : s.before ? el.nextElementSibling === s.before : s.after ? el.previousElementSibling === s.after : true);
+    if (ok) return;
+    if (s.first) s.parent.prepend(el);
+    else if (s.before) s.parent.insertBefore(el, s.before);
+    else if (s.after) s.after.after(el);
+    else s.parent.append(el);
+  }
+  /** 颜色跟旁边的按钮（X 的浅色、暗色、黑色，小红书、B 站的颜色）：--c 平时的颜色，--ch 悬停时更深（深色网页上更亮） */
+  function nbTheme(nb, s) {
+    if (s.ref && s.ref.isConnected) {
+      const c = getComputedStyle(s.ref).color;
+      if (c && c !== nb.c) {
+        nb.c = c;
+        const m = c.match(/[\d.]+/g) || [0, 0, 0];
+        const lum = (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255;
+        nb.host.style.setProperty('--c', c);
+        nb.host.style.setProperty('--ch', lum > 0.5 ? '#fff' : '#000');
+      }
+    }
+    if (s.style === 'xhs' && s.before) {
+      const g = getComputedStyle(s.before).marginLeft;
+      if (g && g !== '0px' && g !== nb.gap) { nb.gap = g; nb.host.style.setProperty('--gap', g); }
+    }
+    if (s.height && Math.round(s.height) + 'px' !== nb.host.style.height) nb.host.style.height = Math.round(s.height) + 'px';
+    if ((s.style === 'col' || s.style === 'row') && s.ref && s.ref.isConnected) nbCopy(nb, s.ref, s.style);
+  }
+  /** 竖的一列、横的一排：照旁边那一项量出图标大小、字、颜色、阴影、外边距和大小，写进按钮的变量（网站换了浅色深色、窗口变了也跟着） */
+  function nbCopy(nb, ref, style) {
+    const svg = [...ref.querySelectorAll('svg, img, i')].find(e => e.getBoundingClientRect().width > 0);
+    const txt = [...ref.querySelectorAll('*')].filter(e => !e.children.length && (e.textContent || '').trim() && e.getBoundingClientRect().width > 0).pop();
+    const rr = ref.getBoundingClientRect(), ir = svg ? svg.getBoundingClientRect() : null, tr0 = txt ? txt.getBoundingClientRect() : null;
+    const rs = getComputedStyle(ref), ts = txt ? getComputedStyle(txt) : rs, is = svg ? getComputedStyle(svg) : null;
+    // 图标外面那一圈底：从图标往上到这一项之间，第一个有底色的（Facebook 的深灰圆）
+    let bg = null;
+    for (let e = svg && svg.parentElement; e && e !== ref.parentElement; e = e.parentElement) {
+      const b = getComputedStyle(e).backgroundColor;
+      if (b && b !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(b)) { bg = e; break; }
+    }
+    const br = bg ? bg.getBoundingClientRect() : null, bs = bg ? getComputedStyle(bg) : null;
+    const v = {
+      '--cw': br ? `${Math.round(br.width)}px` : '', '--chh': br ? `${Math.round(br.height)}px` : '', '--cr': bs ? bs.borderRadius : '', '--cb': bs ? bs.backgroundColor : '',
+      '--isz': ir ? `${Math.round(Math.max(ir.width, ir.height))}px` : '',
+      '--c': ts.color || rs.color,
+      '--fs': ts.fontSize, '--fw': ts.fontWeight, '--lh': ts.lineHeight, '--ff': ts.fontFamily, '--ts': ts.textShadow,
+      // 只照抄阴影（TikTok、抖音盖在视频上的白图标带阴影）；Facebook 用 filter 给图标上色，抄过来会把我们的图标变灰
+      '--fx': is && /drop-shadow/.test(is.filter) ? (is.filter.match(/drop-shadow\([^)]*\)[^)]*\)?/g) || []).join(' ') : '',
+      '--g': (br || ir) && tr0 ? `${Math.max(0, Math.round(style === 'col' ? tr0.top - (br || ir).bottom : tr0.left - (br || ir).right))}px` : '',
+    };
+    const key = JSON.stringify(v) + rs.margin + `${style === 'row' ? Math.round(rr.width) : ''}x${Math.round(rr.height)}`;
+    if (key === nb.copied) return;
+    nb.copied = key;
+    for (const [k, x] of Object.entries(v)) if (x) nb.host.style.setProperty(k, x); else nb.host.style.removeProperty(k);
+    nb.host.style.margin = rs.margin;
+    // 旁边那一项只有图标、没有字（Instagram 帖子下面那一排）：我们也只放图标，「下载」写在鼠标停上去的提示里
+    if (nb.label) { nb.label.hidden = !txt; nb.iconOnly = !txt; nbPaint(nb); }
+    nb.host.style.display = 'flex';
+    nb.host.style.flex = 'none';
+    // 点得到的地方和旁边那一项一样大（Instagram 帖子下面那一排的图标 24px、按钮 40px）。
+    // 竖的一列只抄高度、不抄宽度：那一列的宽度是按最宽的那一项撑开的，抄了宽度会一圈圈越撑越宽（抖音实测 8 秒撑到 5000 多像素）
+    nb.host.style.height = `${Math.round(rr.height)}px`;
+    if (style === 'row') { nb.host.style.width = `${Math.round(rr.width)}px`; nb.host.style.alignItems = 'center'; nb.host.style.justifyContent = 'center'; }
+  }
+  /** 按钮的样子：平时 / 正在下（进度环）/ 下载过了 */
+  function nbPaint(nb) {
+    const job = nb.url ? postJobs.get(nb.url) : null;
+    const st = job ? 'dl' : nb.got ? 'got' : 'idle';
+    if (st !== nb.st) {
+      nb.ico.replaceChildren(st === 'dl' ? ring(job.p, job.busy) : nbIcon(nb.style, st === 'got', nb.fill));
+      // 只在用户点了下载以后（进度环出现、下完换成「下载过了」）做图标互换；打开网页时查出来「下载过了」直接换，不弹一下
+      if (nb.st === 'dl' || st === 'dl') {
+        nb.ico.removeAttribute('data-swap');
+        void nb.ico.offsetWidth;
+        nb.ico.setAttribute('data-swap', '');
+      }
+      nb.st = st;
+    } else if (st === 'dl') setRing(nb.ico.firstChild, job.p, job.busy);
+    if (nb.label) nb.label.textContent = st === 'dl' && !job.busy ? Math.round(job.p * 100) + '%' : st === 'got' ? tr('下载过了') : tr('下载');
+    const say = st === 'dl' ? tr('正在用 Captae 下载') : st === 'got' ? tr('下载过了 · 用 Captae 再下一次') : nb.image ? tr('用 Captae 下载图片') : tr('用 Captae 下载');
+    nb.dl.setAttribute('aria-label', say);
+    // 只有图标的（X、小红书、Instagram 帖子下面那一排）鼠标停上去有个提示，和网站自己的按钮一样
+    if (!nb.label || nb.iconOnly) nb.dl.title = say;
+    if (DEBUG) { nb.host.dataset.captaeState = st; nb.host.dataset.captaeSay = say; }
+  }
+  function scanNative() {
+    if (!site || !site.slots) return;
+    let list = [];
+    if (S.inj) { try { list = site.slots(document) || []; } catch { list = []; } }
+    const live = new Set();
+    const cov = new Set();
+    for (const s of list) {
+      live.add(s.bar);
+      let nb = natives.get(s.bar);
+      if (!nb) { nb = nbMake(s); natives.set(s.bar, nb); }
+      nbPlace(nb, s);
+      Object.assign(nb, { s, v: s.videos[0] || null, multi: !!s.multi, align: s.align, side: s.side, image: !!s.image, noteBox: s.box || null });
+      if (DEBUG) nb.host.dataset.captaeStyle = `${s.style}|${s.side || ''}|${s.align || ''}`;
+      if (!s.multi) for (const v of s.videos) cov.add(v);
+      nbTheme(nb, s);
+      const ow = nb.v ? ownerOf(nb.v) : null;
+      const url = ow ? ow.url : '';
+      if (url !== nb.url) { nb.url = url; nbPaint(nb); }
+      if (nb.v) checkGot(nb);
+    }
+    covered = cov;
+    if (DEBUG) for (const v of document.querySelectorAll('video')) v.dataset.captaeCovered = cov.has(v) ? '1' : '';
+    for (const [bar, nb] of natives) {
+      if (live.has(bar)) continue;
+      if (menu && menu.o === nb) closeMenu(false, true);
+      nb.host.remove();
+      natives.delete(bar);
+    }
+  }
+  /** 下载卡片收到的任务进度 → 这条帖子的按钮上的进度环；下完了重新查「下载过了」 */
+  function postJob(url, j) {
+    if (!url) return;
+    const over = !j || ['done', 'failed', 'stopped', 'gone', 'chosen', 'lost'].includes(j.state);
+    if (over) postJobs.delete(url);
+    else postJobs.set(url, { p: j.size > 0 ? Math.min(0.99, (j.got || 0) / j.size) : 0, busy: !(j.size > 0) || j.state !== 'run' });
+    for (const nb of natives.values()) {
+      if (nb.url !== url) continue;
+      if (j && j.state === 'done') { nb.key = ''; checkGot(nb); }
+      nbPaint(nb);
+    }
+  }
+  /** 浮动按钮组和原生按钮的「下载过了」 */
+  function gotPaint(o) {
+    if (o.native) nbPaint(o);
+    else o.label.textContent = o.got ? tr('下载过了') : tr('下载');
+  }
+
   /* ---------------- 位置 ---------------- */
   let tip = null;
   function place() {
@@ -1371,16 +1972,38 @@
       o.box.hidden = r.bottom < y + 44 || r.top > innerHeight - 44 || r.width < 240 || right - r.left < w + 24;
       o.box.style.translate = `${Math.round(Math.max(r.left + 12, right - 12 - w))}px ${Math.round(y)}px`;
     }
-    if (menu) {
-      const r = menu.o.box.getBoundingClientRect();
+    // 按钮一时看不见（抖音鼠标离开那一列一会儿就把整列藏起来）：菜单留在原地，不跳到窗口左上角
+    const ar = menu ? menu.o.box.getBoundingClientRect() : null;
+    if (menu && (ar.width || ar.height)) {
+      const r = ar;
       const el = menu.el;
       const mh = el.offsetHeight, mw = el.offsetWidth;
-      let top = r.bottom + 8;
-      const above = top + mh > innerHeight - 8 && r.top - 8 - mh > 8;
-      if (above) top = r.top - 8 - mh;
-      top = Math.max(8, Math.min(top, innerHeight - mh - 8));
-      el.style.transformOrigin = above ? 'bottom right' : 'top right';
-      el.style.translate = `${Math.round(Math.max(8, r.right - mw))}px ${Math.round(top)}px`;
+      const vw = document.documentElement.clientWidth || innerWidth;
+      if (menu.o.side === 'left') {
+        // Shorts：按钮在视频右边那一列，菜单往左开，底边和按钮底边对齐，从按钮那里长出来
+        const top = Math.max(8, Math.min(r.bottom - mh, innerHeight - mh - 8));
+        el.style.transformOrigin = `right ${Math.round(Math.min(mh, Math.max(0, r.top + r.height / 2 - top)))}px`;
+        el.style.translate = `${Math.round(Math.max(8, r.left - 8 - mw))}px ${Math.round(top)}px`;
+      } else {
+        // 下面放得下就放下面，不然放上面；两边都放不下（字幕的完整列表）时放在空间大的那一边、限高在里面滚动，不盖住按钮。
+        // 两边都不到 200px 时照原来的办法（贴着窗口边，会盖住按钮）
+        const natural = el.scrollHeight;
+        const below = innerHeight - 8 - (r.bottom + 8), up = r.top - 8 - 8;
+        let h = natural, above = false;
+        if (natural > below) {
+          if (natural <= up) above = true;
+          else if (Math.max(below, up) >= 200) { above = up > below; h = Math.max(below, up); }
+        }
+        const cap = h < natural ? `${Math.floor(h)}px` : '';
+        if (el.style.maxHeight !== cap) el.style.maxHeight = cap;
+        // 不限高时就是内容本来的高度（mh 是改限高之前量的，可能还是上一次限过的高度）
+        const mh2 = cap ? h : natural;
+        let top = above ? r.top - 8 - mh2 : r.bottom + 8;
+        top = Math.max(8, Math.min(top, innerHeight - mh2 - 8));
+        const left = menu.o.align === 'left';
+        el.style.transformOrigin = `${above ? 'bottom' : 'top'} ${left ? 'left' : 'right'}`;
+        el.style.translate = `${Math.round(left ? Math.max(8, Math.min(r.left, vw - mw - 8)) : Math.max(8, r.right - mw))}px ${Math.round(top)}px`;
+      }
     }
     placeTool();
     if (tip && tip.o) {
@@ -1394,10 +2017,13 @@
       for (const o of overlays.values()) o.box.remove();
       overlays.clear();
       closeMenu(false, true);
+      scanNative();
       endIntro(true);
       return;
     }
     for (const v of document.querySelectorAll('video')) if (!overlays.has(v) && eligible(v)) makeOverlay(v);
+    if (DEBUG) for (const v of overlays.keys()) ownerOf(v);
+    scanNative();
     place();
   }
   let raf = 0;
@@ -1406,12 +2032,22 @@
   // 滚动时鼠标没动、底下换了一条帖子：「做成图片」跟着换（只在 X 和文章页上有用）
   addEventListener('scroll', () => { if (tool && tool.el && !hoverT) hoverT = requestAnimationFrame(() => { hoverT = 0; hover(); }); }, { capture: true, passive: true });
   addEventListener('resize', schedule);
-  new MutationObserver(() => { clearTimeout(scan._t); scan._t = setTimeout(scan, 400); }).observe(document.documentElement, { childList: true, subtree: true });
+  /* 网页变了就重新找 <video>：有变动时最多每 300ms 扫一次，最后一次变动之后也一定会扫到。
+   * 原来是「安静 400ms 才扫」：小红书、抖音的播放器（xgplayer）每 250ms 左右改一次时间文字，视频一播起来就永远等不到安静，弹窗里的视频一直没有按钮组。
+   * 另外视频开始播、读到尺寸时马上扫（捕获阶段，网站拦不住；这些事件不冒泡，只能在捕获阶段听） */
+  let scanT = 0, scanAt = 0;
+  const scanSoon = () => {
+    if (scanT || dead) return;
+    scanT = setTimeout(() => { scanT = 0; scanAt = performance.now(); scan(); }, Math.max(0, scanAt + 300 - performance.now()));
+  };
+  new MutationObserver(scanSoon).observe(document.documentElement, { childList: true, subtree: true });
+  for (const ev of ['play', 'playing', 'loadedmetadata']) addEventListener(ev, e => { if (e.target instanceof HTMLVideoElement && !overlays.has(e.target)) scanSoon(); }, true);
 
   /* 鼠标在视频上停一下（100ms，免得划过就闪）才显示按钮组；菜单开着、焦点在按钮上时一直显示（配方 l1） */
   let pt = { x: -1, y: -1 }, hoverT = 0;
   function hover() {
     for (const [v, o] of overlays) {
+      if (covered.has(v) && !(menu && menu.o === o)) { clearTimeout(o.intent); showBox(o, false); continue; }
       const r = v.getBoundingClientRect();
       const inside = pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom;
       const keep = (menu && menu.v === v) || (tip && tip.o === o) || o.box.contains(root.activeElement) || o.box.matches(':hover');
@@ -1434,13 +2070,29 @@
 
   /* 点菜单和「下载」按钮以外的地方：关菜单（「下载」按钮自己负责开关）。
    * 封闭的 Shadow DOM 里的事件，外面只看得到宿主元素：网页上的点击在 window 上判断，我们自己界面里的点击在 Shadow 根上判断 */
-  addEventListener('pointerdown', e => { if (menu && e.target !== hostEl) closeMenu(); }, true);
+  addEventListener('pointerdown', e => { if (menu && e.target !== hostEl && e.target !== menu.o.host) closeMenu(); }, true);
   root.addEventListener('pointerdown', e => {
     if (!menu) return;
     const path = e.composedPath();
     if (!path.includes(menu.el) && !path.includes(menu.o.dl)) closeMenu();
   }, true);
-  /* Esc：先关菜单，再关最新的一张卡片（在输入框里打字时不抢） */
+  /* 菜单开着时 Esc 只关菜单：在 window 的捕获阶段拦下，网站收不到（小红书按 Esc 会把整个笔记弹窗关掉，X 会关掉媒体查看器）。
+   * 小红书是松开 Esc 时关弹窗（2026-11-28 实测），所以紧跟着的那次松开也拦下 */
+  let escUp = false;
+  addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !menu) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    escUp = true;
+    closeMenu(true);
+  }, true);
+  addEventListener('keyup', e => {
+    if (e.key !== 'Escape' || !escUp) return;
+    escUp = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  /* Esc：再关最新的一张卡片（在输入框里打字时不抢） */
   addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if (menu) { closeMenu(true); return; }
@@ -1458,6 +2110,7 @@
     href = location.href;
     closeMenu(false, true);
     for (const o of overlays.values()) { o.key = ''; o.got = null; o.label.textContent = tr('下载'); }
+    for (const nb of natives.values()) { nb.key = ''; nb.got = null; nbPaint(nb); }
     setTimeout(reportPage, 1500);
     scan();
     place();
