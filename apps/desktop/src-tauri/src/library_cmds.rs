@@ -89,6 +89,31 @@ fn move_to_trash(p: &Path) -> Result<(), trash::Error> {
 }
 
 /// 发给 AI：整理文字稿和关键帧，放进剪贴板。作为后台任务跑，界面按 assetId 收进度。
+/// 复刻的整站里 AI 写的工程（插件的「用 AI 复刻成可改的工程」写进 project/）：有就返回文件夹
+#[tauri::command]
+pub fn site_project_dir(app: State<App>, id: i64) -> R<Option<String>> {
+    Ok(app.core.site_project_dir(id).map_err(e)?.map(|p| p.display().to_string()))
+}
+
+/// 预览 AI 写的工程：经回放服务打开（/__captae/project/），用默认浏览器
+#[tauri::command]
+pub async fn site_open_project(app: State<'_, App>, id: i64) -> R<String> {
+    let start = app.core.open_site(id).await.map_err(e)?;
+    // http://127.0.0.1:<端口>/<第一页的路径> → http://127.0.0.1:<端口>
+    let base = start.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+    let u = format!("{base}/__captae/project/");
+    tauri_plugin_opener::open_url(u.clone(), None::<&str>).map_err(e)?;
+    Ok(u)
+}
+
+/// 打开复刻的整站：起回放服务（captae_core::site），用默认浏览器打开第一页，返回地址
+#[tauri::command]
+pub async fn site_open(app: State<'_, App>, id: i64) -> R<String> {
+    let url = app.core.open_site(id).await.map_err(e)?;
+    tauri_plugin_opener::open_url(url.clone(), None::<&str>).map_err(e)?;
+    Ok(url)
+}
+
 #[tauri::command]
 pub async fn library_share(app: State<'_, App>, id: i64) -> R<Value> {
     let core = app.core.clone();

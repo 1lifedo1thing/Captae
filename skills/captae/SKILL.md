@@ -12,7 +12,7 @@ Captae is a local media tool installed on the user's computer, and all files sta
 | Tool | When to use it |
 |---|---|
 | `download` | The user gives you a link and wants to save it. Pages on YouTube, Bilibili and other sites, direct media links and m3u8 all work. By default it waits until the download finishes and returns `path`, `asset_id` and `type` (video / audio / image). For playlists and posts with several videos, see “Playlists and live streams” below |
-| `library_query` | The user says “the one I downloaded before” or “find xx”. `q` searches titles, descriptions, tags and speech transcripts; you can filter by `type`, `source` (source site), `days` and `tags` |
+| `library_query` | The user says “the one I downloaded before” or “find xx”. `q` searches titles, descriptions, tags and speech transcripts; you can filter by `type` (`video`, `audio`, `image`, or `page` / `site` for web pages the user saved or cloned with the browser extension), `source` (source site), `days` and `tags` |
 | `share_video` | You need to **understand** what a video is about. Returns a Markdown transcript (with timestamps) and several key frame images, so you don't have to watch the video yourself; the prepared files are in `bundle_dir` |
 | `subtitle` | The user wants a subtitle file. It uses the site's own subtitles first, and transcribes locally if there are none |
 | `convert` | Change the format: MP4 / WebM / MOV / ProRes 422 / MP3 / AAC / FLAC / WAV / PNG / JPG / WebP / AVIF |

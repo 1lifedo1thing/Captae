@@ -825,7 +825,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             task_convert, task_subtitle, task_trim, js_log, deps_status, open_url, install_whisper, extension_path, extension_install_help,
             library_cmds::library_get, library_cmds::library_remove, library_cmds::library_trash, library_cmds::library_share,
             library_cmds::library_frames, library_cmds::library_waveform, library_cmds::subtitle_tracks, library_cmds::pick_audio_file,
-            library_cmds::task_concat,
+            library_cmds::task_concat, library_cmds::site_open, library_cmds::site_project_dir, library_cmds::site_open_project,
             agent_cmds::mcp_status, agent_cmds::agent_info, agent_cmds::mcp_config_plan, agent_cmds::mcp_config_write,
             agent_cmds::pick_folder, agent_cmds::export_skill, agent_cmds::preset_trial,
             ext_cmds::extension_status, ext_cmds::extension_register, ext_cmds::extension_test,

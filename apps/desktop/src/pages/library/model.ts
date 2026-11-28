@@ -6,8 +6,8 @@ import { isMac } from "@/lib/os";
 
 /* ---------------- 后端的结构（crates/captae-core/src/library.rs 的 Asset，字段名照 serde 原样） ---------------- */
 
-/** video / audio / image；后端还可能有 subtitle、other（AI 助手、预设导入的文件） */
-export type AssetKind = "video" | "audio" | "image" | "subtitle" | "other";
+/** video / audio / image；page 是插件存下的网页（一个 .html），site 是插件复刻的整站（一个文件夹）；后端还可能有 subtitle、other（AI 助手、预设导入的文件） */
+export type AssetKind = "video" | "audio" | "image" | "page" | "site" | "subtitle" | "other";
 
 export type Asset = {
   id: number;
@@ -66,7 +66,8 @@ export type NewFile = { path: string; assetId: number };
 
 /* ---------------- 筛选和查询 ---------------- */
 
-export type KindFilter = "" | "video" | "audio" | "image";
+/** web：网页和整站（后端按 page、site 两种一起查） */
+export type KindFilter = "" | "video" | "audio" | "image" | "web";
 export type Filters = { kind: KindFilter; site: string; days: 0 | 1 | 7 | 30; tag: string; q: string };
 export const NO_FILTERS: Filters = { kind: "", site: "", days: 0, tag: "", q: "" };
 
@@ -111,6 +112,7 @@ const NO_MATCH: Record<KindFilter, Key> = {
   video: N_("没有符合条件的视频"),
   audio: N_("没有符合条件的音频"),
   image: N_("没有符合条件的图片"),
+  web: N_("没有符合条件的网页"),
 };
 
 /** 空列表的说明：库是空的 / 没有匹配的 */
@@ -127,6 +129,8 @@ export const KIND_NAME: Record<AssetKind, Key> = {
   video: N_("视频§一条素材的种类"),
   audio: N_("音频§一条素材的种类"),
   image: N_("图片§一条素材的种类"),
+  page: N_("网页§一条素材的种类"),
+  site: N_("整站§一条素材的种类"),
   subtitle: N_("字幕"),
   other: N_("文件§一条素材的种类"),
 };
@@ -134,6 +138,11 @@ export const kindName = (a: Asset) => t(KIND_NAME[a.type as AssetKind] ?? KIND_N
 export const isVideo = (a: Asset) => a.type === "video";
 export const isAudio = (a: Asset) => a.type === "audio";
 export const isImage = (a: Asset) => a.type === "image";
+/** 插件存下的网页、复刻的整站：没有时长、分辨率，不能转换、剪辑、发给 AI */
+export const isWeb = (a: Asset) => a.type === "page" || a.type === "site";
+/** 复刻的整站：一个文件夹，打开时由 Captae 在本机回放（site.rs）。fmt 存的是录了几页（表结构不改，见 web.rs） */
+export const isSite = (a: Asset) => a.type === "site";
+export const sitePages = (a: Asset) => Math.max(1, Number(a.fmt) || 1);
 /** 有声音、有时长的：能剪辑、能做字幕 */
 export const isMedia = (a: Asset) => a.type === "video" || a.type === "audio";
 
@@ -149,7 +158,8 @@ export const sourceUrl = (a: Asset) => (/^https?:\/\//i.test(a.page) ? a.page : 
 export const siteName = (a: Asset) => tAny(a.src || "本地");
 
 /** 卡片第二行：图片写尺寸，其余写格式 */
-export const metaFmt = (a: Asset) => (isImage(a) && a.res && a.res !== "—" ? a.res : a.fmt || kindName(a));
+export const metaFmt = (a: Asset) =>
+  isSite(a) ? t("整站 · {n} 页", { n: sitePages(a) }) : isImage(a) && a.res && a.res !== "—" ? a.res : a.fmt || kindName(a);
 
 // 日期、时间：简体中文照原来的写法拼（「11月21日」「2026年11月21日 19:46」，一字不差），其他语言用 Intl，一律 24 小时制（docs/I18N.md 2.5）
 const zh = () => lang() === "zh-CN";

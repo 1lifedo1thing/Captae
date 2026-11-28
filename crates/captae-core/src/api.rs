@@ -259,6 +259,66 @@ async fn focus(State(s): State<AppState>, h: HeaderMap, body: Option<Json<FocusT
     Ok(Json(json!({"ok": true})))
 }
 
+#[derive(Deserialize)]
+struct WebImportBody {
+    session: String,
+    kind: String,
+    #[serde(default)]
+    meta: crate::web::WebMeta,
+}
+
+/// 插件交来的存网页 / 复刻整站放进素材库（文件已经经宿主写进暂存文件夹，见 web.rs）
+async fn web_import(State(s): State<AppState>, h: HeaderMap, Json(b): Json<WebImportBody>) -> Result<Json<Value>, Response> {
+    authed(&s, &h).map_err(IntoResponse::into_response)?;
+    let core = s.core.clone();
+    let id = tokio::task::spawn_blocking(move || core.import_web(&b.session, &b.kind, &b.meta))
+        .await
+        .map_err(|e| ApiError(e.into()).into_response())?
+        .map_err(|e| ApiError(e).into_response())?;
+    Ok(Json(json!({"id": id})))
+}
+
+#[derive(Deserialize)]
+struct WebOpenBody {
+    id: i64,
+}
+
+/// 打开一个复刻的整站（插件完成卡片上的「打开」）：起回放服务，返回本机地址，插件在浏览器里开
+async fn web_open(State(s): State<AppState>, h: HeaderMap, Json(b): Json<WebOpenBody>) -> Result<Json<Value>, Response> {
+    authed(&s, &h).map_err(IntoResponse::into_response)?;
+    let url = s.core.open_site(b.id).await.map_err(|e| ApiError(e).into_response())?;
+    Ok(Json(json!({"url": url})))
+}
+
+/// 素材库里复刻的整站（插件的 AI 复刻页列出来选）
+async fn web_sites(State(s): State<AppState>, h: HeaderMap) -> Result<Json<Value>, Response> {
+    authed(&s, &h).map_err(IntoResponse::into_response)?;
+    let list = s.core.sites().map_err(|e| ApiError(e).into_response())?;
+    Ok(Json(serde_json::to_value(list).unwrap()))
+}
+
+#[derive(Deserialize)]
+struct SiteProjectBody {
+    id: i64,
+    #[serde(default)]
+    clear: bool,
+    #[serde(default)]
+    files: Vec<crate::web::ProjectFile>,
+    #[serde(default)]
+    copies: Vec<crate::web::ProjectCopy>,
+}
+
+/// 插件的 AI 复刻页写工程（每一轮一次，见 web.rs 的 write_site_project）
+async fn site_project(State(s): State<AppState>, h: HeaderMap, Json(b): Json<SiteProjectBody>) -> Result<Json<Value>, Response> {
+    authed(&s, &h).map_err(IntoResponse::into_response)?;
+    let core = s.core.clone();
+    let n = tokio::task::spawn_blocking(move || core.write_site_project(b.id, b.clear, &b.files, &b.copies))
+        .await
+        .map_err(|e| ApiError(e.into()).into_response())?
+        .map_err(|e| ApiError(e).into_response())?;
+    Ok(Json(json!({"copied": n})))
+}
+
 /// 启动控制接口，返回写入 control.json 的信息。
 pub async fn serve(core: Core, on_focus: OnFocus) -> Result<ControlInfo> {
     let token: String = {
@@ -284,6 +344,10 @@ pub async fn serve(core: Core, on_focus: OnFocus) -> Result<ControlInfo> {
         .route("/v1/probe", post(probe))
         .route("/v1/hello", post(hello))
         .route("/v1/focus", post(focus))
+        .route("/v1/web/import", post(web_import))
+        .route("/v1/web/open", post(web_open))
+        .route("/v1/web/sites", get(web_sites))
+        .route("/v1/site/project", post(site_project))
         .with_state(st);
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
@@ -382,6 +446,18 @@ impl Client {
     }
     pub async fn task(&self, id: u64) -> Result<Value> {
         self.get(&format!("/v1/tasks/{id}")).await
+    }
+    pub async fn web_import(&self, v: &Value) -> Result<Value> {
+        self.post("/v1/web/import", v).await
+    }
+    pub async fn web_sites(&self) -> Result<Value> {
+        self.get("/v1/web/sites").await
+    }
+    pub async fn site_project(&self, v: &Value) -> Result<Value> {
+        self.post("/v1/site/project", v).await
+    }
+    pub async fn web_open(&self, id: i64) -> Result<Value> {
+        self.post("/v1/web/open", &json!({"id": id})).await
     }
     pub async fn focus(&self, target: &FocusTarget) -> Result<Value> {
         self.post("/v1/focus", &serde_json::to_value(target)?).await

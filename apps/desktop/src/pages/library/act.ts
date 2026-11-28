@@ -202,7 +202,24 @@ export function cancelOp(a: Asset, k: OpKind, op: Op) {
 /* ---------------- 打开、显示、复制 ---------------- */
 
 export function openFile(a: Asset) {
+  // 复刻的整站：Captae 起回放服务，用默认浏览器打开（site.rs）
+  if (a.type === "site") {
+    invoke("site_open", { id: a.id }).catch((e) => notify(t("复刻的网站没能打开"), errText(e)));
+    return;
+  }
   invoke("open_path", { path: a.path }).catch((e) => notify(t("打不开这个文件"), errText(e)));
+}
+/** 预览 AI 复刻的工程（经回放服务，默认浏览器） */
+export function openProject(a: Asset) {
+  invoke("site_open_project", { id: a.id }).catch((e) => notify(t("AI 复刻的工程没能打开"), errText(e)));
+}
+export function revealProject(dir: string) {
+  reveal(dir).catch((e) => notify(t("打不开文件夹"), errText(e)));
+}
+/** 复刻的整站里第一页的定格版（存网页那样的单个 .html，原站的代码回放不了时看它） */
+export function openSnapshot(a: Asset) {
+  const sep = a.path.includes("\\") && !a.path.includes("/") ? "\\" : "/";
+  invoke("open_path", { path: [a.path, "snapshots", "p01.html"].join(sep) }).catch((e) => notify(t("这个复刻没有定格版"), errText(e)));
 }
 export function revealFile(a: Asset) {
   reveal(a.path).catch((e) => notify(t("打不开文件夹"), errText(e)));

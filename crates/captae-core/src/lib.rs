@@ -31,12 +31,18 @@ pub mod queue;
 pub mod recordings;
 pub mod sample;
 pub mod share;
+// 复刻整站的本机回放服务（axum），只有桌面端用
+#[cfg(feature = "desktop")]
+pub mod site;
 pub mod sniff;
 pub mod subtitle;
 pub mod tasks;
 pub mod tools;
 pub mod updater;
 pub mod util;
+// 插件交来的存网页、复刻整站入库（经插件宿主和本机控制接口），只有桌面端用
+#[cfg(feature = "desktop")]
+pub mod web;
 pub mod webpage;
 pub mod whisper_setup;
 

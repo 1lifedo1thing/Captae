@@ -51,22 +51,32 @@ body {
 /* 这个网页 */
 .xp-page {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 10px;
   margin: 0 10px;
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--card);
   box-shadow: var(--sh-card);
 }
-.xp-page strong {
+.xp-page-t {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.xp-page > .ui-dm {
+  flex: none;
+}
+.xp-page-t > strong {
   overflow: hidden;
   font-size: 13px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.xp-page span {
+.xp-page-t > span {
   overflow: hidden;
   font-size: 12px;
   color: var(--ink-3);

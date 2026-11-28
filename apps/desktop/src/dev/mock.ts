@@ -34,9 +34,10 @@ import sintel1 from "./img/sintel-1.jpg";
 import sintel3 from "./img/sintel-3.jpg";
 import tos1 from "./img/tos-01.jpg";
 import tos5 from "./img/tos-05.jpg";
+import webSintel from "./img/web-sintel.jpg";
 import { localizer } from "./mock-i18n";
 
-export const IMG = { bbb, edEmo, edPlat, sintel1, sintel3, tos1, tos5 };
+export const IMG = { bbb, edEmo, edPlat, sintel1, sintel3, tos1, tos5, webSintel };
 
 export type MockState = {
   settings: Settings;
@@ -584,7 +585,7 @@ export function createMock() {
     presets: EMPTY ? [] : DEMO_PRESETS.map((p) => ({ ...p, steps: [...p.steps] })),
     calls: demoCalls(),
     tasks: new Map(),
-    libraryCount: EMPTY ? 0 : 128,
+    libraryCount: EMPTY ? 0 : 130,
     nextId: 100,
   };
   const subs = new Set<(ev: CaptaeEvent) => void>();
@@ -993,6 +994,10 @@ export function createMock() {
     reveal: () => undefined,
     open_url: () => undefined,
     open_path: () => undefined,
+    site_open: () => "http://127.0.0.1:50000/",
+    // 演示数据里那条整站（130）有 AI 写的工程
+    site_project_dir: ({ id }) => (Number(id) === 130 ? "/Users/demo/Documents/Captae/Durian Open Movie 2026-11-25/project" : null),
+    site_open_project: () => "http://127.0.0.1:50000/__captae/project/",
     js_log: () => undefined,
     window_ctl: () => undefined,
   };

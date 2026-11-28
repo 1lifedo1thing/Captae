@@ -82,6 +82,19 @@
     if (m.t === 'ctx-share') shareAI({ url: m.url });
     if (m.t === 'ctx-ximg') xImage(postFromUrl(m.url));
     if (m.t === 'ctx-md') saveArticle();
+    if (m.t === 'ctx-page') savePage();
+    if (m.t === 'ctx-clone') cloneSite();
+    if (/^clone-(progress|done|failed|cancelled)$/.test(m.t)) cloneUpdate(m);
+    // 复刻整站的录制窗口里：后台要这一页的定格版，存好写进同一个暂存文件夹
+    // 复刻整站的录制窗口里过人机验证时（调试接口断开着）：还在不在验证页
+    if (m.t === 'clone-challenge') {
+      const challenged = !!document.querySelector('#challenge-form, #challenge-stage, #cf-challenge-running')
+        || (/just a moment|请稍候|attention required|checking your browser|verify you are human|one more step/i.test(document.title || '')
+          && !!document.querySelector('script[src*="/cdn-cgi/challenge-platform/"], iframe[src*="challenges.cloudflare.com"]'));
+      reply({ challenged, ready: document.readyState === 'complete' });
+      return;
+    }
+    if (m.t === 'clone-snap') { snapForClone(m).then(reply, e => reply({ ok: false, e: e.message })); return true; }
   });
 
   const og = p => document.querySelector(`meta[property="${p}"],meta[name="${p}"]`)?.content || '';
@@ -1728,6 +1741,220 @@
     } finally {
       mdBusy = false;
     }
+  }
+
+  /* ---------------- 存网页 ----------------
+   * 整个网页定格成一个 HTML（lib/snapshot.js）。Captae 开着就放进素材库（带一张当前画面做缩略图），没开就存到浏览器的下载文件夹。 */
+
+  /** 一段长文字切成几块，不在一个字（代理对）中间切开 */
+  function chunks(s, n) {
+    const out = [];
+    for (let i = 0; i < s.length;) {
+      let j = Math.min(s.length, i + n);
+      if (j < s.length && /[\uD800-\uDBFF]/.test(s[j - 1])) j--;
+      out.push(s.slice(i, j));
+      i = j;
+    }
+    return out.length ? out : [''];
+  }
+  /** 文件交给 Captae：经插件宿主一块一块地写进暂存文件夹（宿主一条消息最多 8 MB），最后让桌面端放进素材库。
+   *  parts：[{ path, text } | { path, dataUrl }]，返回 { id }（素材库里的编号） */
+  async function toCaptae(kind, meta, parts) {
+    const session = crypto.randomUUID();
+    await putParts(session, parts);
+    return send({ t: 'web-import', session, kind, meta });
+  }
+  async function putParts(session, parts) {
+    for (const p of parts) {
+      if (p.text != null) {
+        const cs = chunks(p.text, 1e6);   // 一个汉字在 UTF-8 里 3 个字节，宿主一条最多 8 MB
+        for (let i = 0; i < cs.length; i++) await send({ t: 'web-put', session, path: p.path, text: cs[i], append: i > 0 });
+      } else {
+        const b64 = p.dataUrl.slice(p.dataUrl.indexOf(',') + 1);
+        for (let i = 0, k = 0; i < b64.length || k === 0; i += 6e6, k++) await send({ t: 'web-put', session, path: p.path, b64: b64.slice(i, i + 6e6), append: k > 0 });
+      }
+    }
+  }
+  /** 当前画面（Captae 自己的部件先藏起来） */
+  async function shotNow() {
+    hostEl.style.visibility = 'hidden';
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    try { return await send({ t: 'shot' }); } catch { return ''; } finally { hostEl.style.visibility = ''; }
+  }
+
+  let pageBusy = false;
+  async function savePage() {
+    if (pageBusy) return;
+    pageBusy = true;
+    // 用标签页上的标题：og:title 常常只写一截（anthropic.com 是「Home」，标签页上是「Home \ Anthropic」）
+    const title = (document.title || '').replace(/\s+/g, ' ').trim() || pageTitle();
+    const conn = await send({ t: 'conn' }).catch(() => null);
+    const toLib = conn && conn.conn === 'ok';
+    const thumb = toLib ? await shotNow() : '';
+    const ac = new AbortController();
+    const el = card();
+    const status = h('span', { text: tr('正在整理网页…') });
+    el.append(
+      topBar(tr('正在存网页'), { mark: icon('doc', 18), onX: () => { ac.abort(); dockOut(el); }, xLabel: tr('取消') }).el,
+      mediaRow(title, host(location.href), pageImg(), 'doc').el,
+      h('div', { class: 'cx-wait' }, spinner(), status));
+    el._busy = true;
+    dockIn(el);
+    try {
+      const S2 = await lib('snapshot');
+      const r = await S2.snapshot({
+        fetchData: url => send({ t: 'fetch-data', url }),
+        fetchText: url => send({ t: 'fetch-text', url }),
+        // 跨域 iframe、画不下来的视频用当前画面里的那一块
+        shot: shotNow,
+        signal: ac.signal,
+        onProgress: p => {
+          status.textContent = p.step === 'warm' ? tr('正在滚动网页，让懒加载的内容出来…')
+            : p.step === 'files' ? tr('正在下载图片和字体 {done}/{n}', { done: p.done, n: p.total })
+            : tr('正在整理网页…');
+        },
+      });
+      if (!r || ac.signal.aborted) return;
+      const name = (await lib('article')).safeName(title);
+      let saved = null;
+      if (toLib) {
+        status.textContent = tr('正在放进素材库…');
+        const parts = [{ path: 'page.html', text: r.html }];
+        if (thumb) parts.push({ path: 'thumb.jpg', dataUrl: thumb });
+        saved = await toCaptae('page', { title, url: location.href, desc: S2.excerpt(), image: pageImg(), name }, parts).catch(() => null);
+      }
+      if (ac.signal.aborted) return;
+      if (!saved) saveFile(new Blob([r.html], { type: 'text/html;charset=utf-8' }), `${name}.html`);
+      el._busy = false;
+      el.replaceChildren(...[
+        topBar(saved ? tr('已存到素材库') : tr('已存成网页'), { mark: doneMark(true, 18), tone: 'ok', onX: () => dockOut(el) }).el,
+        note('ok', 'done', saved
+          ? tr('在 Captae 的素材库里，断网也能打开。')
+          : tr('「{name}.html」在浏览器的下载文件夹里，断网也能打开。', { name })),
+        r.missed ? note('warn', 'alert', tr('有 {n} 个图片或字体太大、取不到，打开时联网才显示。', { n: r.missed })) : null,
+        saved ? h('div', { class: 'cx-foot' }, btn(tr('在 Captae 里查看'), () => open({ asset: saved.id }), { primary: true })) : null,
+      ].filter(Boolean));
+      autoClose(el, 8000);
+    } catch (e) {
+      dockOut(el);
+      if (!ac.signal.aborted) problem(e, savePage);
+    } finally {
+      pageBusy = false;
+    }
+  }
+
+  /* ---------------- 复刻整站 ----------------
+   * 录制在后台跑（lib/clone.js）：开一个录制窗口，自动打开、滚动网页，把每个请求原样录下来交给 Captae。
+   * 这里只管卡片：先问录多少，再显示进度（取消 / 停止并保存），最后「打开」（Captae 在这台电脑上回放，见 crates/captae-core/src/site.rs）和「在 Captae 里查看」。 */
+  let cloneEl = null;
+  const cloneTitle = () => (document.title || '').replace(/\s+/g, ' ').trim() || pageTitle();
+  const sizeOf = b => mbOf(Math.max(b / 1e6, 0.1));
+  async function cloneSite() {
+    if (cloneEl && cloneEl.isConnected) return;
+    const c = await send({ t: 'conn' }).catch(() => null);
+    if (!c || c.conn !== 'ok') {
+      const code = c && c.conn === 'nohost' ? 'HOST_MISSING' : c && c.conn === 'broken' ? 'HOST_BROKEN' : 'APP_NOT_RUNNING';
+      return problem(Object.assign(new Error(code), { code, reason: c && c.reason }), cloneSite);
+    }
+    const el = cloneEl = card();
+    let scope = 'page';
+    const seg = h('div', { class: 'cx-seg lead', attrs: { role: 'radiogroup', 'aria-label': tr('录多少') } });
+    for (const [k, label] of [['page', tr('只这一页')], ['site', tr('也录链接到的同站网页')]]) {
+      seg.append(h('button', { attrs: { type: 'button', role: 'radio', 'aria-checked': String(scope === k) }, data: { k }, on: { click: () => {
+        scope = k;
+        for (const b of seg.children) b.setAttribute('aria-checked', String(b.dataset.k === k));
+      } } }, label));
+    }
+    const go = btn(tr('开始'), () => start(), { primary: true });
+    el.append(
+      topBar(tr('复刻整站'), { mark: icon('doc', 18), onX: () => dockOut(el) }).el,
+      mediaRow(cloneTitle(), host(location.href), pageImg(), 'doc').el,
+      seg,
+      note('info', 'info', tr('会开一个新窗口，自动打开、滚动网页，把每个请求原样录下来，录完自己关掉。以后打开时由 Captae 在这台电脑上回放，原网站的代码照样运行。'),
+        h('small', { text: tr('录的时候浏览器顶上会出现「正在调试」的提示，录完就消失。同站网页最多录 30 页。') })),
+      h('div', { class: 'cx-foot' }, btn(tr('取消'), () => dockOut(el)), go));
+    dockIn(el);
+    focusIfKey(go);
+    async function start() {
+      el._busy = true;
+      const status = h('span', { text: tr('正在打开录制窗口…') });
+      const stop = btn(tr('停止并保存'), () => {
+        stop.disabled = true;
+        status.textContent = tr('正在保存录到的…');
+        send({ t: 'clone-stop', how: 'save' }).catch(() => {});
+      });
+      const cancel = () => { status.textContent = tr('正在取消…'); send({ t: 'clone-stop', how: 'cancel' }).catch(() => {}); };
+      el._status = status;
+      el._stop = stop;
+      el.replaceChildren(
+        topBar(tr('正在复刻整站'), { mark: icon('doc', 18), onX: cancel, xLabel: tr('取消') }).el,
+        mediaRow(cloneTitle(), host(location.href), pageImg(), 'doc').el,
+        h('div', { class: 'cx-wait' }, spinner(), status),
+        h('div', { class: 'cx-foot' }, btn(tr('取消'), cancel), stop));
+      try {
+        await send({ t: 'clone-start', scope });
+      } catch (e) {
+        el._busy = false;
+        dockOut(el);
+        problem(e);
+      }
+    }
+  }
+  /** 后台发来的进度和结果。卡片被关掉了也照样告诉一声（录完了、没录成） */
+  function cloneUpdate(m) {
+    let el = cloneEl && cloneEl.isConnected ? cloneEl : null;
+    if (m.t === 'clone-progress') {
+      if (el && el._status && !(el._stop && el._stop.disabled)) {
+        el._status.textContent = m.verify ? tr('网站要人机验证：在录制窗口里完成验证，Captae 接着录（最多等 2 分钟）。')
+          : m.pages > 1
+          ? tr('正在录第 {page}/{n} 页 · {files} 个文件 · {size}', { page: m.page, n: m.pages, files: m.files, size: sizeOf(m.bytes) })
+          : tr('正在录这一页 · {files} 个文件 · {size}', { files: m.files, size: sizeOf(m.bytes) });
+      }
+      return;
+    }
+    if (el) el._busy = false;
+    if (m.t === 'clone-cancelled') { if (el) dockOut(el); return; }
+    if (m.t === 'clone-failed') { if (el) dockOut(el); problem(Object.assign(new Error(m.e || tr('没复刻成')), { code: m.code })); return; }
+    if (!el) { el = cloneEl = card(); dockIn(el); }
+    const openB = btn(tr('打开'), async () => {
+      openB.disabled = true;
+      try { await send({ t: 'web-open', id: m.id }); } catch (e) { problem(e); } finally { openB.disabled = false; }
+    }, { primary: true, label: tr('打开复刻的网站（由 Captae 在这台电脑上回放）') });
+    const foot = h('div', { class: 'cx-foot' }, btn(tr('在 Captae 里查看'), () => open({ asset: m.id })), openB);
+    el.replaceChildren(...[
+      topBar(tr('已复刻到素材库'), { mark: doneMark(true, 18), tone: 'ok', onX: () => dockOut(el) }).el,
+      note('ok', 'done', tr('录了 {n} 页、{files} 个文件（{size}），断网也能打开。', { n: m.pages, files: m.files, size: sizeOf(m.bytes) })),
+      m.full ? note('warn', 'alert', tr('录到 1 GB 自动停下了，后面的没有录。')) : null,
+      foot,
+    ].filter(Boolean));
+    autoClose(el, 15000);
+    // 这台电脑上有 magpie：还能用 AI 把它重写成可改的工程（插件里的 popup/ai.html）
+    send({ t: 'magpie' }).then(() => {
+      if (!el.isConnected) return;
+      foot.prepend(btn(tr('用 AI 复刻…'), () => { dockOut(el); send({ t: 'ai-open', id: m.id }).catch(e => problem(e)); }, { ico: icon('ai', 14), label: tr('用 AI 把它重写成可改的 HTML / CSS 工程（经这台电脑上的 magpie）') }));
+    }, () => {});
+  }
+  /** 录制窗口里：这一页的定格版（lib/snapshot.js，已经滚过一遍了，不再滚）和网页大纲（lib/outline.js，AI 复刻用），写进后台给的暂存文件夹 */
+  async function snapForClone(m) {
+    // 大纲先做：定格版要取文件、等得久，网页上的动画会接着变
+    let outlined = false;
+    if (m.outline) {
+      try {
+        const O = await lib('outline');
+        await putParts(m.session, [{ path: m.outline, text: JSON.stringify(O.outline()) }]);
+        outlined = true;
+      } catch { /* 这一页没有大纲 */ }
+    }
+    const S2 = await lib('snapshot');
+    const r = await S2.snapshot({
+      warm: false,
+      fetchData: url => send({ t: 'fetch-data', url }),
+      fetchText: url => send({ t: 'fetch-text', url }),
+      shot: shotNow,
+    });
+    if (!r) return { ok: false, outline: outlined };
+    await putParts(m.session, [{ path: m.path, text: r.html }]);
+    return { ok: true, outline: outlined };
   }
 
   /* ---------------- 第一次看到按钮时的说明 ---------------- */

@@ -424,6 +424,7 @@ export function Library() {
             { value: "video", label: t("视频§顶栏按类型筛选的分段控件") },
             { value: "audio", label: t("音频§顶栏按类型筛选的分段控件") },
             { value: "image", label: t("图片§顶栏按类型筛选的分段控件") },
+            { value: "web", label: t("网页§顶栏按类型筛选的分段控件") },
           ]}
         />
       }

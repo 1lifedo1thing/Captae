@@ -11,6 +11,7 @@
 import { classify, parseM3U8, pageSite, canonicalPage, fileName, isMediaLink, clock, estBytes } from './lib/sniff.js';
 import { tr, tAny, setLang, lang, parseLang, browserLang } from './lib/i18n.js';
 import { synToken, normalize, imageUrls, bigUrl } from './lib/xcard.js';
+import { createCloner } from './lib/clone.js';
 
 /* 界面语言：跟 Captae 实际用的语言（hello 回复的 lang：设置里选的，跟随系统时是系统语言）。插件里的错误说法、任务记录是 Captae 生成的，
  * 同一种语言才不混。电脑上没有 Captae、从没连上过时用浏览器的界面语言。
@@ -287,6 +288,9 @@ function native(type, payload = {}, timeout = 30000) {
     setTimeout(() => { if (pending.delete(id)) rej(hostError('TIMEOUT')); }, timeout);
   });
 }
+
+/* 复刻整站：录制在后台跑（lib/clone.js），和插件宿主说话用上面的 native */
+const cloner = createCloner({ native });
 
 /* 告诉桌面端是哪个浏览器连上来的（「浏览器插件」页显示用）；认不出的按 Chrome 算 */
 function browserName() {
@@ -681,12 +685,84 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'x-post': return xPost(m.id);
       // 文章存成 Markdown 时下载配图：后台取不受网页跨域的限制
       case 'fetch-data': return fetchData(m.url);
+      // 存网页：读不了 cssRules 的跨域样式表取原文（lib/snapshot.js）
+      case 'fetch-text': return fetchText(m.url);
+      case 'conn': return connState();
+      // 存网页的素材库缩略图：当前画面（网页部件先把自己藏起来再要）
+      case 'shot': return chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: 'jpeg', quality: 82 });
+      // 存网页、复刻整站的文件交给 Captae：经宿主一块一块地写进暂存文件夹，最后一次 import 交给桌面端放进素材库（宿主一条消息最多 8 MB）
+      case 'web-put': return native('web-put', { session: m.session, path: m.path, text: m.text, b64: m.b64, append: !!m.append }, 60000);
+      case 'web-import': return native('web-import', { session: m.session, kind: m.kind, meta: m.meta || {} }, 120000);
+      // 复刻整站（lib/clone.js）：在录制窗口里录，进度和结果发回点开始的那个标签页的卡片
+      case 'clone-start': {
+        if (!sender.tab) throw new Error('no tab');
+        const src = sender.tab.id;
+        cloner.start({ srcTab: src, scope: m.scope === 'site' ? 'site' : 'page', notify: msg => chrome.tabs.sendMessage(src, msg).catch(() => {}) });
+        return true;
+      }
+      case 'clone-stop': cloner.stop(m.how); return true;
+      // 用 AI 复刻成可改的工程（popup/ai.html）：magpie 网关在哪、复刻过的网站、回放服务的地址、写工程、截工程的图
+      case 'magpie': return native('magpie', {}, 5000);
+      case 'web-sites': return native('web-sites', {}, 15000);
+      case 'site-base': return native('web-open', { asset: m.id }, 30000);
+      case 'site-project': return native('site-project', { asset: m.id, clear: !!m.clear, files: m.files || [], copies: m.copies || [] }, 60000);
+      case 'ai-shot': return aiShot(m.url, m.width, sender.tab);
+      case 'ai-open': {
+        await chrome.tabs.create({ url: chrome.runtime.getURL('popup/ai.html') + (m.id ? `?asset=${encodeURIComponent(m.id)}` : ''), index: sender.tab ? sender.tab.index + 1 : undefined });
+        return true;
+      }
+      // 打开复刻的整站：Captae 起回放服务，在这个浏览器里开一个新标签页
+      case 'web-open': {
+        // 字段不能叫 id：native() 自己的消息编号就叫 id，会被盖掉、回话对不上
+        const r = await native('web-open', { asset: m.id }, 30000);
+        await chrome.tabs.create({ url: r.url, index: sender.tab ? sender.tab.index + 1 : undefined, openerTabId: sender.tab ? sender.tab.id : undefined });
+        return r;
+      }
       case 'copied': if (isMediaLink(m.text)) await native('copied', { url: String(m.text).trim() }, 5000).catch(() => {}); return {};
       default: throw new Error('unknown ' + m.t);
     }
   })().then(v => reply({ ok: true, v }), e => reply({ ok: false, e: e.message, code: e.code, fail: e.fail, reason: e.reason, login: e.login }));
   return true;
 });
+
+/* ---------------- 用 AI 复刻：截工程的整页图 ----------------
+ * 开一个小窗口打开 AI 写的工程（回放服务的 /__captae/project/），用调试接口按录的时候的宽度截整页（最高 16000），截完关掉。
+ * 和录制一样要连调试接口（浏览器顶上会闪一下「正在调试」），所以复刻整站正在录的时候不截。 */
+async function aiShot(url, width, back) {
+  if (!/^http:\/\/127\.0\.0\.1:\d+\/__captae\/project\//.test(url || '')) throw new Error('bad url');
+  if (cloner.busy()) throw new Error(tr('已经在复刻一个网站了，等它录完再开始新的。'));
+  const w = Math.max(320, Math.min(2560, Math.round(width) || 1280));
+  const win = await chrome.windows.create({ url: 'about:blank', focused: true, type: 'normal', width: Math.min(w + 16, 1600), height: 900 })
+    .catch(() => chrome.windows.create({ url: 'about:blank', focused: true, type: 'normal' }));
+  const tabId = win.tabs[0].id;
+  const target = { tabId };
+  let attached = false;
+  try {
+    await chrome.debugger.attach(target, '1.3');
+    attached = true;
+    const cmd = (method, params = {}) => chrome.debugger.sendCommand(target, method, params);
+    await cmd('Page.enable');
+    await cmd('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
+    const loaded = new Promise(ok => {
+      const t = setTimeout(done, 20000);
+      function done() { clearTimeout(t); chrome.debugger.onEvent.removeListener(on); ok(); }
+      function on(src, method) { if (src.tabId === tabId && method === 'Page.loadEventFired') done(); }
+      chrome.debugger.onEvent.addListener(on);
+    });
+    await cmd('Page.navigate', { url });
+    await loaded;
+    await cmd('Runtime.evaluate', { expression: 'document.fonts.ready.then(() => new Promise(r => setTimeout(r, 800)))', awaitPromise: true, timeout: 8000 }).catch(() => {});
+    const m = await cmd('Page.getLayoutMetrics');
+    const h = Math.max(1, Math.min(16000, Math.ceil((m.cssContentSize || m.contentSize).height)));
+    const shot = await cmd('Page.captureScreenshot', { format: 'jpeg', quality: 80, captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height: h, scale: 1 } });
+    return 'data:image/jpeg;base64,' + shot.data;
+  } finally {
+    if (attached) await chrome.debugger.detach(target).catch(() => {});
+    await chrome.windows.remove(win.id).catch(() => {});
+    // 回到 AI 复刻那一页
+    if (back) await chrome.windows.update(back.windowId, { focused: true }).catch(() => {});
+  }
+}
 
 /* ---------------- X 帖子图片、文章里的图片 ---------------- */
 /** 网址 → data URL。网页部件做帖子图片、打包 Markdown 用；不带 cookie、不带来源（微信的图片带了别的网站的来源会被换成「此图片来自微信公众平台」） */
@@ -699,6 +775,15 @@ async function fetchData(url) {
   let s = '';
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
   return `data:${(r.headers.get('content-type') || 'application/octet-stream').split(';')[0]};base64,${btoa(s)}`;
+}
+/** 网址 → 文字（存网页取跨域样式表用）。不带 cookie、不带来源，和 fetchData 一样 */
+async function fetchText(url) {
+  if (!/^https?:\/\//.test(url || '')) throw new Error('bad url');
+  const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const t = await r.text();
+  if (t.length > 20e6) throw new Error('too big');
+  return t;
 }
 /** 一条帖子：X 给网页嵌入帖子用的公开接口（不用登录），图片一起取成 data URL。
  *  读不到（删了、私密账号、被限制）时 code 是 X_UNAVAILABLE */
@@ -729,6 +814,8 @@ async function menus() {
   chrome.contextMenus.create({ id: 'captae-ximg', title: tr('把这条帖子做成图片'), contexts: ['link'], targetUrlPatterns: X });
   chrome.contextMenus.create({ id: 'captae-ximg-page', title: tr('把这条帖子做成图片'), contexts: ['page'], documentUrlPatterns: X });
   chrome.contextMenus.create({ id: 'captae-md', title: tr('把这篇文章存成 Markdown'), contexts: ['page'], documentUrlPatterns: ['http://*/*', 'https://*/*'] });
+  chrome.contextMenus.create({ id: 'captae-page', title: tr('把这个网页存下来'), contexts: ['page'], documentUrlPatterns: ['http://*/*', 'https://*/*'] });
+  chrome.contextMenus.create({ id: 'captae-clone', title: tr('复刻整站…'), contexts: ['page'], documentUrlPatterns: ['http://*/*', 'https://*/*'] });
 }
 chrome.runtime.onInstalled.addListener(() => {
   menus();
@@ -741,6 +828,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     return;
   }
   if (info.menuItemId === 'captae-md') { chrome.tabs.sendMessage(tab.id, { t: 'ctx-md' }).catch(() => {}); return; }
+  if (info.menuItemId === 'captae-page') { chrome.tabs.sendMessage(tab.id, { t: 'ctx-page' }).catch(() => {}); return; }
+  if (info.menuItemId === 'captae-clone') { chrome.tabs.sendMessage(tab.id, { t: 'ctx-clone' }).catch(() => {}); return; }
   let url = info.srcUrl || info.linkUrl || info.pageUrl;
   if (!url || !tab) return;
   // 播放器里的 blob: 地址下载不了：换成这个页面嗅探到的视频，没有就交整页

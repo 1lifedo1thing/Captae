@@ -200,7 +200,7 @@ pub const TOOLS: &[ToolDef] = &[
         schema: || {
             json!({"type": "object", "properties": {
                 "q": {"type": "string", "description": "Keywords"},
-                "type": {"type": "string", "enum": ["video", "audio", "image"]},
+                "type": {"type": "string", "enum": ["video", "audio", "image", "page", "site", "web"], "description": "page: a web page saved from the browser extension (one self-contained HTML file); site: a site cloned by the browser extension (a folder); web: page and site together"},
                 "source": {"type": "string", "description": "Source site as shown in the library, such as YouTube, 哔哩哔哩 (Bilibili) or blender.org"},
                 "format": {"type": "string", "description": "Such as MP4, MP3 or JPG"},
                 "days": {"type": "integer", "description": "Downloaded within the last N days"},

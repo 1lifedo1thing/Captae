@@ -8,6 +8,8 @@ import {
   Cancel01Icon,
   Delete02Icon,
   Download04Icon,
+  File01Icon,
+  FolderCodeIcon,
   Folder01Icon,
   Link01Icon,
   MoreHorizontalIcon,
@@ -28,13 +30,13 @@ import { fileSrc, invoke, native, platform } from "@/lib/bridge";
 import { bare, home } from "@/lib/format";
 import { getPref, setPref } from "@/lib/prefs";
 import { Collapse, Icon, IconSwap, TipIcon } from "@/parts";
-import { addTag, copyLink, moveToTrash, openFile, openSource, redownload, removeTag, REVEAL, revealFile, shareToAI, useOp } from "./act";
+import { addTag, copyLink, moveToTrash, openFile, openProject, openSnapshot, openSource, redownload, removeTag, REVEAL, revealFile, revealProject, shareToAI, useOp } from "./act";
 import { Convert } from "./Convert";
 import { fetchAsset, knownAsset } from "./data";
 import { Cover } from "./Grid";
 import { ConcatOp } from "./Steps";
 import { assetMenu, type Tool } from "./menu";
-import { fullTime, isAudio, isImage, isMedia, isVideo, placeOf, sourceUrl, type Asset } from "./model";
+import { fullTime, isAudio, isImage, isMedia, isSite, isVideo, isWeb, placeOf, sitePages, sourceUrl, type Asset } from "./model";
 import { Subtitle } from "./Subtitle";
 import { Trim } from "./Trim";
 
@@ -223,9 +225,11 @@ function Actions({ a, onAskTrash, onAskRemove, onTool }: DetailProps) {
     );
   return (
     <div className="cp-dactions">
-      <TipIcon size="sm" variant="secondary" icon={SquareArrowUpRight02Icon} label={t("用默认程序打开")} onClick={() => openFile(a)} />
+      <TipIcon size="sm" variant="secondary" icon={SquareArrowUpRight02Icon} label={isWeb(a) ? t("在浏览器中打开") : t("用默认程序打开")} onClick={() => openFile(a)} />
       <TipIcon size="sm" variant="secondary" icon={Folder01Icon} label={t(REVEAL)} onClick={() => revealFile(a)} />
-      {!isImage(a) && <ShareButton a={a} />}
+      {isSite(a) && <TipIcon size="sm" variant="secondary" icon={File01Icon} label={t("打开定格版（原网站的代码回放不了时看它）")} onClick={() => openSnapshot(a)} />}
+      {isSite(a) && <ProjectButtons a={a} />}
+      {!isImage(a) && !isWeb(a) && <ShareButton a={a} />}
       {url && <TipIcon size="sm" variant="secondary" icon={Link01Icon} label={t("复制来源链接")} onClick={() => copyLink(a)} />}
       {more}
       <span className="end">
@@ -234,6 +238,27 @@ function Actions({ a, onAskTrash, onAskRemove, onTool }: DetailProps) {
         </Button>
       </span>
     </div>
+  );
+}
+
+/** 复刻的整站有 AI 写的工程（插件里「用 AI 复刻成可改的工程」写的）：预览、在访达中显示 */
+function ProjectButtons({ a }: { a: Asset }) {
+  const [dir, setDir] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    invoke<string | null>("site_project_dir", { id: a.id })
+      .then((d) => live && setDir(d))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [a.id]);
+  if (!dir) return null;
+  return (
+    <>
+      <TipIcon size="sm" variant="secondary" icon={AiBrain01Icon} label={t("预览 AI 复刻的工程")} onClick={() => openProject(a)} />
+      <TipIcon size="sm" variant="secondary" icon={FolderCodeIcon} label={t("在访达中显示 AI 复刻的工程")} onClick={() => revealProject(dir)} />
+    </>
   );
 }
 
@@ -301,8 +326,8 @@ function Info({ a, onOpenAsset }: { a: Asset; onOpenAsset: (id: number) => void 
           <span className="lib-muted">{t("本地文件")}</span>
         )}
       </dd>
-      <dt>{t("格式")}</dt>
-      <dd>{a.fmt || "—"}</dd>
+      <dt>{isSite(a) ? t("页数") : t("格式")}</dt>
+      <dd>{isSite(a) ? sitePages(a) : a.fmt || "—"}</dd>
       {a.res && a.res !== "—" && (
         <>
           <dt>{isImage(a) ? t("尺寸") : t("分辨率")}</dt>
@@ -317,7 +342,7 @@ function Info({ a, onOpenAsset }: { a: Asset; onOpenAsset: (id: number) => void 
       )}
       <dt>{t("大小")}</dt>
       <dd className="num">{a.size}</dd>
-      <dt>{t("下载于")}</dt>
+      <dt>{isWeb(a) ? t("存于") : t("下载于")}</dt>
       <dd className="num">{fullTime(a.created_at) || a.when}</dd>
       <dt>{t("位置")}</dt>
       <dd>
