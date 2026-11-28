@@ -53,6 +53,15 @@ impl Llm {
     }
 }
 
+/// 地址的「哪一家」：协议、主机、端口（没写端口按协议的默认端口算）。解析不了的按原样（去掉首尾空白和结尾的 /）比
+pub fn origin(url: &str) -> String {
+    let t = url.trim().trim_end_matches('/');
+    match reqwest::Url::parse(t) {
+        Ok(u) => format!("{}://{}:{}", u.scheme(), u.host_str().unwrap_or("").to_ascii_lowercase(), u.port_or_known_default().unwrap_or(0)),
+        Err(_) => t.to_string(),
+    }
+}
+
 /// 消息里的一段：文字或一张图片
 #[derive(Debug, Clone)]
 pub enum Part {
@@ -271,13 +280,23 @@ pub async fn test(http: &reqwest::Client, llm: &Llm) -> Result<TestResult> {
     .json();
     img.timeout = Duration::from_secs(60);
     let vision = match chat(http, llm, &img).await {
-        Ok(r) => r.text.to_ascii_lowercase().contains("red"),
+        Ok(r) => says_red(&r.text),
         Err(e) => {
             tracing::info!("测试看图没有通过：{e}");
             false
         }
     };
     Ok(TestResult { vision, ms })
+}
+
+/// 看图测试答对了没有：回的 JSON 里 `color` 是红色。不是 JSON 时看整段话里有没有 red 这个词。
+/// 按词比，不按字串找：「I can't see the image you shared」里的 shared 不算
+fn says_red(text: &str) -> bool {
+    let has_word = |s: &str| s.split(|c: char| !c.is_ascii_alphabetic()).any(|w| w.eq_ignore_ascii_case("red"));
+    match parse_json(text) {
+        Ok(v) => v["color"].as_str().is_some_and(has_word),
+        Err(_) => has_word(text),
+    }
 }
 
 #[cfg(test)]
@@ -382,6 +401,17 @@ mod tests {
         let img = &seen[3]["messages"][1]["content"];
         assert!(img[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,"));
         assert_eq!(seen[0]["messages"][1]["content"], "Reply with {\"ok\": true}", "只有文字时发字符串");
+    }
+
+    /// 看不了图的模型常回「我看不到你发的图」：里面的 shared、colored 不能算答了 red
+    #[test]
+    fn vision_answer_must_say_red() {
+        assert!(says_red("{\"color\": \"Red\"}"));
+        assert!(says_red("sure: {\"color\": \"bright red\"}"));
+        assert!(says_red("The main color is red."));
+        assert!(!says_red("I can't see the image you shared."));
+        assert!(!says_red("{\"color\": \"unknown\", \"note\": \"no image was shared\"}"));
+        assert!(!says_red("I'm unable to view images; they aren't rendered for me."));
     }
 
     #[tokio::test]

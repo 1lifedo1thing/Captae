@@ -149,6 +149,7 @@
   "连上了 · {s} 秒 · 能看图": "Connected · {s} s · reads images",
   "连上了 · {s} 秒 · 不能看图，整理时只看文字": "Connected · {s} s · can't read images, so organizing uses text only",
   "密钥只存在这台电脑上，只发给上面这个地址": "Your key stays on this computer and is only sent to the address above",
+  "这个地址不加密（http），密钥和发过去的内容在网络上别人看得到": "This address isn't encrypted (http): others on the network can see your key and what's sent",
   "密钥": "Key",
   "已设置 {hint}，填新的会换掉": "Set ({hint}). Enter a new one to replace it"
 }

@@ -7,7 +7,7 @@ import { getState, loadCategories } from "@/lib/store";
 import type { Category } from "@/lib/types";
 
 /** 开始整理前：会发多少、发给谁（core categorize.rs 的 Estimate） */
-export type Estimate = { hasModel: boolean; host: string; model: string; vision: string; items: number; covers: number; tokens: number; existing: number; userFiled: number };
+export type Estimate = { hasModel: boolean; host: string; model: string; vision: string; items: number; covers: number; speech: number; tokens: number; existing: number; userFiled: number };
 
 /** 整理出来的一个分类（PCat） */
 export type PCat = { key: string; name: string; desc: string; count: number; samples: { id: number; title: string; thumb?: string | null }[]; id?: number | null; fixed: boolean };

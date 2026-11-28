@@ -137,6 +137,8 @@ export const categoryHandlers: Record<string, MockHandler> = {
     const s = settingsOf(ctx);
     const items = [...libOf(ctx).values()].filter((a) => filed.get(a.id)?.by !== "user");
     const covers = items.filter((a) => a.desc.length < 40 && a.thumb).length;
+    // 看不出内容、有字幕的附上字幕开头一段（core categorize.rs 的 speech_of）
+    const speech = items.filter((a) => a.desc.length < 40 && (a as typeof a & { has_transcript?: boolean }).has_transcript).length;
     const host = s.llmBaseUrl ? s.llmBaseUrl.replace(/^https?:\/\//, "").split("/")[0] : "";
     return {
       hasModel: !!(s.llmBaseUrl && s.llmModel),
@@ -145,7 +147,8 @@ export const categoryHandlers: Record<string, MockHandler> = {
       vision: s.llmVision ?? "",
       items: items.length,
       covers: s.aiSendCovers === false || s.llmVision === "no" ? 0 : covers,
-      tokens: items.length * 200 + Math.min(items.length, 400) * 150 + covers * 350 + 2000,
+      speech,
+      tokens: items.length * 200 + Math.min(items.length, 400) * 150 + covers * 350 + speech * 400 + 2000,
       existing: cats.length,
       userFiled: [...filed.values()].filter((f) => f.by === "user").length,
     };

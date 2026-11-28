@@ -465,5 +465,10 @@ mod tests {
         assert_eq!(filename_from("https://a.com/get", Some("attachment; filename=\"clip.mov\""), None), "clip.mov");
         assert_eq!(filename_from("https://a.com/v/abc", None, Some("video/mp4")), "abc.mp4");
         assert_eq!(filename_from("https://a.com/%E8%A7%86%E9%A2%91.mp4", None, None), "视频.mp4");
+        // 服务器给的名字带路径：斜杠换成 _、开头的点去掉，只会写在保存位置里（PR #1 审查意见）
+        assert_eq!(filename_from("https://a.com/get", Some("attachment; filename=\"../../etc/x.mp4\""), None), "_.._etc_x.mp4");
+        assert_eq!(filename_from("https://a.com/get", Some("attachment; filename*=UTF-8''..%2F..%5Cx.mp4"), None), "_.._x.mp4");
+        assert_eq!(filename_from("https://a.com/x/..%2F..%2Fy.mp4", None, None), "_.._y.mp4");
+        assert_eq!(filename_from("https://a.com/get", Some("attachment; filename=\"..\""), None), "captae");
     }
 }

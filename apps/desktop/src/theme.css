@@ -2693,6 +2693,10 @@ button {
 .cp-set-test-r[data-tone="err"] {
   color: var(--err);
 }
+/* 地址不加密（http、又不是这台电脑）的提醒：和上手引导里提醒的文字一样用 ink-2，橙色只给小图标（docs/design/README.md） */
+.cp-set-test-r[data-tone="warn"] {
+  color: var(--ink-2);
+}
 /* 安装语音识别的进度 */
 .cp-tprog {
   display: flex;
