@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # 用 Developer ID 给打好的 Captae.app 重新签名。公证要求每个可执行文件和库都用 Developer ID 签名、开 hardened runtime、带时间戳，
-# Tauri 只签 Contents/MacOS 里的程序，Resources 里 yt-dlp 目录版的 Python 库、aria2 的动态库它不管，所以这里由里到外全部重签：
+# Tauri 只签 Contents/MacOS 里的程序，Resources 里 yt-dlp 目录版的 Python 库它不管，所以这里由里到外全部重签：
 #   1. Resources 里的 .framework（yt-dlp 带的 Python.framework）先恢复成正常的 framework 结构（见 restore_framework），
 #      再整个当 framework 签
-#   2. Resources 里其余的 Mach-O 文件（yt-dlp 的引导程序和 .so、aria2 的动态库……），一个个签
+#   2. Resources 里其余的 Mach-O 文件（yt-dlp 的引导程序和 .so……），一个个签
 #   3. Contents/MacOS 里的附带程序（captae、deno、ffmpeg、ffprobe、aria2c）；apps/desktop/src-tauri/entitlements/<文件名>.plist 有的就带上
 #      （deno 要 JIT，不然开着 hardened runtime 跑不了 JS）
 #   4. 整个 Captae.app（主程序，封好资源）
 #   5. 签完自检：在 hardened runtime 下、看不到 Homebrew 时把附带程序都跑一遍，跑不了就失败（不交给 Apple 公证）
-# 同一个团队签的库能过 hardened runtime 的库校验，所以 aria2c（连同随包带的 OpenSSL 模块）、yt-dlp 不用额外的授权。
+# 同一个团队签的库能过 hardened runtime 的库校验，所以 yt-dlp 不用额外的授权；aria2c 的依赖库都静态链在里面，不加载别的库。
 # 用法：scripts/sign-macos.sh <Captae.app> <证书名或 SHA-1>
 #   证书写 - 是本地签名（不带时间戳），只用来试这个脚本的结构；本地签名的程序开着 hardened runtime 时，库校验会失败（没有 Team ID），别拿去用。
 set -euo pipefail
@@ -98,7 +98,7 @@ codesign --verify --deep --strict "$APP"
 echo "整个 $(basename "$APP")：$(codesign -dvv "$APP" 2>&1 | grep -E '^(Authority|Signature)=' | head -n 1)，codesign --verify --deep --strict 通过"
 
 # ---------- 签完自检 ----------
-# 在 hardened runtime 下、看不到 Homebrew 的目录时（模拟别人的 Mac），把附带程序都跑一遍：库校验（aria2 的 OpenSSL 模块、yt-dlp 的 Python）、
+# 在 hardened runtime 下、看不到 Homebrew 的目录时（模拟别人的 Mac），把附带程序都跑一遍：库校验（yt-dlp 的 Python）、
 # JIT（deno）出了问题会在这里露出来，免得交给 Apple 公证以后才发现跑不了。本地签名（证书写 -）时库校验本来就过不了，不做
 if [[ "$ID" != "-" ]]; then
   nobrew=()
@@ -126,8 +126,7 @@ if [[ "$ID" != "-" ]]; then
   try "deno 跑 JS" "^42$" "$C/MacOS/deno" eval 'console.log(6 * 7)'
   try "ffmpeg" "^ffmpeg version" "$C/MacOS/ffmpeg" -version
   try "ffprobe" "^ffprobe version" "$C/MacOS/ffprobe" -version
-  # 和 Captae 启动它时一样指过去（crates/captae-core/src/tools.rs 的 aria2_modules）
-  try "aria2c（带上随包的 OpenSSL 模块）" "^aria2 version" OPENSSL_MODULES="$C/Resources/aria2-libs/ossl-modules" "$C/MacOS/aria2c" --version
+  try "aria2c" "^aria2 version" "$C/MacOS/aria2c" --version
   if [[ $bad != 0 ]]; then
     echo "签完自检没过，不往下做" >&2
     exit 1

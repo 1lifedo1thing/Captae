@@ -64,7 +64,7 @@ Claude、Cursor 这些 AI 助手也能通过 MCP 让它下载、找素材、转�
 
 ## 下载
 
-到 [Releases](https://github.com/sol1560/Captae/releases/latest) 下载最新版：macOS（Apple Silicon）的 `.dmg`、Windows 10 / 11（x64）的 `-setup.exe`、Linux（x86_64）的 `.deb` 和 `.AppImage`。
+到 [Releases](https://github.com/sol1560/Captae/releases/latest) 下载最新版：macOS 12 及以上（Apple Silicon）的 `.dmg`、Windows 10 / 11（x64）的 `-setup.exe`、Linux（x86_64）的 `.deb` 和 `.AppImage`。
 同一个页面上有每个文件的 SHA256，以及附带的 GPL 程序（FFmpeg、aria2、yt-dlp）的源码包。
 
 界面有 8 种语言（简体中文、English、繁體中文、日本語、한국어、Deutsch、Español、Français）。简体中文以外的都是 AI 翻译的，还没请母语的人看过，
@@ -155,7 +155,7 @@ CAPTAE_HOME=<测试目录> target/debug/captae-desktop
 
 ```
 cargo install tauri-cli --version "^2" --locked   # 只需一次
-scripts/build-release.sh                          # 准备附带程序、打 dmg、检查；编译时去掉本机路径（程序里不带打包人的用户名）；做 dmg 要 Python 3.11 以上
+scripts/build-release.sh                          # 准备附带程序、打 dmg、检查；编译时去掉本机路径（程序里不带打包人的用户名）；做 dmg 要 Python 3.11 以上，从源码编附带的 aria2 要 pkg-config
                                                   # 钥匙串里有 Developer ID 证书、配了公证凭据时自动签名、交给 Apple 公证（见 docs/DESIGN.md 第 12 节）
 ```
 

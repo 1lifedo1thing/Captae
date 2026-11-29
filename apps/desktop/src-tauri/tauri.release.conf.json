@@ -11,7 +11,6 @@
       "../../../LICENSE": "LICENSE",
       "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "../../../extension/": "extension/",
-      "binaries/aria2-libs/": "aria2-libs/",
       "../../../licenses/": "licenses/",
       "binaries/yt-dlp/": "yt-dlp/"
     },

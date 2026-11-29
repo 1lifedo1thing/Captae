@@ -1169,10 +1169,6 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
     let (auth_args, _cookies) = ctx.auth.ytdlp()?;
     let mut c = ctx.tools.command(Tool::YtDlp)?;
     c.args(&args).args(auth_args);
-    // 交给安装包里的 aria2c 下载时，aria2c 继承 yt-dlp 的环境变量：一样告诉它 OpenSSL 模块在哪（见 tools::aria2_modules）
-    if let Some(m) = aria.as_deref().and_then(crate::tools::aria2_modules) {
-        c.env("OPENSSL_MODULES", m);
-    }
     match info_json {
         Some(p) => c.arg("--load-info-json").arg(p),
         None => c.arg(url),

@@ -463,9 +463,6 @@ impl Toolbox {
                         c.arg(format!("--ca-certificate={}", ca.display()));
                     }
                 }
-                if let Some(m) = aria2_modules(Path::new(c.as_std().get_program())) {
-                    c.env("OPENSSL_MODULES", m);
-                }
             }
             Tool::Ffmpeg | Tool::Ffprobe => crate::net::apply_env(&mut c, &self.proxy()),
             // 语音识别脚本打印的字幕里有各种语言的字（Windows 上按 ANSI 代码页写会出错）
@@ -662,8 +659,9 @@ pub fn no_window(_: &mut Command) {}
 /// 「certificate verify failed」（2026-11-23 实测，直连也一样）。告诉它用 macOS 自带的根证书包 /etc/ssl/cert.pem，
 /// 不关掉校验。yt-dlp 也设：它在 `--download-sections`、部分直播流时会调用 ffmpeg 读网址（它自己用 certifi，不受影响），
 /// 交给 aria2c 下载时 aria2c 也继承这个设置。
-/// aria2c 也设：附带的 aria2c 从 Homebrew 拷来，用 OpenSSL 校验证书，默认读打包那台电脑上 Homebrew 的 cert.pem，
-/// 没装 Homebrew 的 Mac 上所有 https 直链都「unable to get local issuer certificate」（2026-11-24 挡住 Homebrew 目录实测）。
+/// aria2c 也设：附带的 aria2c 静态链了 OpenSSL，编译时写的证书目录就是 /etc/ssl（scripts/fetch-sidecars.sh），这里再明确指一次；
+/// 以前附带的是 Homebrew 版，默认读打包那台电脑上 Homebrew 的 cert.pem，没装 Homebrew 的 Mac 上所有 https 直链都
+/// 「unable to get local issuer certificate」（2026-11-24 挡住 Homebrew 目录实测）。设置里指定的 Homebrew 版 aria2c 也一样改用系统的。
 ///
 /// Linux：附带的 ffmpeg（BtbN 的静态构建）静态链了 OpenSSL，默认读 /etc/ssl/cert.pem，Debian / Ubuntu 上没有这个文件
 /// （它们的证书包在 /etc/ssl/certs/ca-certificates.crt），静态编译的 aria2c 也一样；按发行版的惯例找系统证书包，找到哪个用哪个。
@@ -703,17 +701,6 @@ fn ca_candidates() -> &'static [&'static str] {
     } else {
         &[]
     }
-}
-
-/// 安装包附带的 aria2c 要用的 OpenSSL 模块目录（Contents/Resources/aria2-libs/ossl-modules），不是安装包里那个 aria2c 时是 None。
-/// aria2c 是从 Homebrew 拷来的，它带的 libcrypto 把模块目录写死成打包那台电脑上的 /opt/homebrew/Cellar/openssl@3/<版本>/lib/ossl-modules；
-/// aria2 1.37 一启动就加载其中的 legacy 模块，加载不了直接退出（「OSSL_PROVIDER_load 'legacy' failed」）。
-/// 别人的 Mac 上没有那个目录；Developer ID 签名的包开着库校验，也不许加载别人签的模块。所以模块随包带着（scripts/fetch-sidecars.sh），
-/// 启动 aria2c 时用 OPENSSL_MODULES 指过去（yt-dlp 把下载交给 aria2c 时也一样，aria2c 继承 yt-dlp 的环境变量）。
-/// 设置里指定的、Homebrew 自己的 aria2c 旁边没有这个目录，不管
-pub fn aria2_modules(aria2: &Path) -> Option<PathBuf> {
-    let d = aria2.parent()?.join("../Resources/aria2-libs/ossl-modules");
-    d.join("legacy.dylib").is_file().then_some(d)
 }
 
 /// 子进程启动不了（文件没有、没有执行权限、CPU 架构不对）→ 组件问题。
@@ -1321,45 +1308,23 @@ mod tests {
         assert!(out.contains("--encoding utf-8"), "{out}");
     }
 
-    /// 安装包里的 aria2c 启动时带上 OPENSSL_MODULES（指向随包带的 OpenSSL 模块）；别的 aria2c 不带。
+    /// 安装包里的 aria2c 启动时用 macOS 自带的根证书包（和 ffmpeg 一样）。
     /// 只看命令上设了什么，不运行它（运行的话结果会受跑测试的这个进程自己的环境变量影响）
     #[test]
-    fn bundled_aria2_gets_openssl_modules() {
+    fn bundled_aria2_uses_system_ca_bundle() {
+        if !cfg!(target_os = "macos") || std::env::var_os("SSL_CERT_FILE").is_some() || !Path::new("/etc/ssl/cert.pem").is_file() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
-        // 和安装包一样的布局：Contents/MacOS/aria2c、Contents/Resources/aria2-libs/ossl-modules/legacy.dylib
+        // 和安装包一样的布局：Contents/MacOS/aria2c
         let macos = dir.path().join("Contents/MacOS");
-        let modules = dir.path().join("Contents/Resources/aria2-libs/ossl-modules");
         std::fs::create_dir_all(&macos).unwrap();
-        std::fs::create_dir_all(&modules).unwrap();
-        let aria2 = macos.join(exe_name("aria2c"));
-        std::fs::write(&aria2, b"").unwrap();
+        std::fs::write(macos.join(exe_name("aria2c")), b"").unwrap();
         // 不用代理：免得测试去读这台电脑的系统代理设置
         let tb = Toolbox { sidecar_dir: Some(macos.clone()), proxy_mode: "off".into(), ..Default::default() };
-        // 命令上设的 OPENSSL_MODULES（没设就是 None）
-        let modules_of = |c: &Command| {
-            c.as_std().get_envs().find(|(k, _)| *k == OsStr::new("OPENSSL_MODULES")).and_then(|(_, v)| v.map(PathBuf::from))
-        };
-        let same = |a: &Path, b: &Path| a.canonicalize().unwrap() == b.canonicalize().unwrap();
-
-        // 模块不在：不带
-        assert!(modules_of(&tb.command(Tool::Aria2).unwrap()).is_none());
-        assert!(aria2_modules(&aria2).is_none());
-        // 模块在：带上，指的就是那个目录
-        std::fs::write(modules.join("legacy.dylib"), b"").unwrap();
-        let got = modules_of(&tb.command(Tool::Aria2).unwrap()).expect("应该带上 OPENSSL_MODULES");
-        assert!(same(&got, &modules), "{}", got.display());
-        assert!(same(&aria2_modules(&aria2).unwrap(), &modules));
-        // 根证书：和 ffmpeg 一样用 macOS 自带的（附带的 aria2c 默认读 Homebrew 的 cert.pem）
-        if cfg!(target_os = "macos") && std::env::var_os("SSL_CERT_FILE").is_none() && Path::new("/etc/ssl/cert.pem").is_file() {
-            let c = tb.command(Tool::Aria2).unwrap();
-            let ca = c.as_std().get_envs().find(|(k, _)| *k == OsStr::new("SSL_CERT_FILE")).and_then(|(_, v)| v);
-            assert_eq!(ca, Some(OsStr::new("/etc/ssl/cert.pem")));
-        }
-        // 别的工具不带模块目录
-        std::fs::write(macos.join(exe_name("ffmpeg")), b"").unwrap();
-        assert!(modules_of(&tb.command(Tool::Ffmpeg).unwrap()).is_none());
-        // Homebrew 那种布局（旁边没有 Resources/aria2-libs）：不带
-        assert!(aria2_modules(Path::new("/opt/homebrew/bin/aria2c")).is_none());
+        let c = tb.command(Tool::Aria2).unwrap();
+        let ca = c.as_std().get_envs().find(|(k, _)| *k == OsStr::new("SSL_CERT_FILE")).and_then(|(_, v)| v);
+        assert_eq!(ca, Some(OsStr::new("/etc/ssl/cert.pem")));
     }
 
     /// 超时以后，脚本自己起的子进程（相当于 yt-dlp 起的 ffmpeg）也要结束（第三阶段 FIXES 第 15 项）

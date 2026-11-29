@@ -11,7 +11,7 @@ Linux 在 `/usr/lib/Captae/licenses/`（AppImage 里在 `usr/lib/Captae/licenses
 | 程序 | 版本 | 许可证 | 各平台的构建 | 目录 |
 |---|---|---|---|---|
 | FFmpeg / ffprobe | 9.0.2 | GPL-3.0-or-later（构建启用了 GPL 组件，带 libass） | macOS：martin-riedl.de 的静态构建；Windows、Linux：BtbN/FFmpeg-Builds 的 GPL 静态构建 | `ffmpeg/` |
-| aria2 | 1.37.0 | GPL-2.0-or-later（含 OpenSSL 例外）；和 OpenSSL 3 链接的 macOS、Linux 构建按 GPL-3.0-or-later | macOS：Homebrew 构建连同 OpenSSL、libssh2、c-ares、SQLite、libintl 动态库；Windows：官方构建（静态链接 GMP、Expat、SQLite、zlib、c-ares、libssh2）；Linux：本仓库脚本从源码编（静态链接 OpenSSL、c-ares、zlib、Expat、SQLite） | `aria2/` |
+| aria2 | 1.37.0 | GPL-2.0-or-later（含 OpenSSL 例外）；和 OpenSSL 3 链接的 macOS、Linux 构建按 GPL-3.0-or-later | macOS：本仓库脚本从源码编（静态链接 OpenSSL、c-ares、zlib、Expat、SQLite）；Windows：官方构建（静态链接 GMP、Expat、SQLite、zlib、c-ares、libssh2）；Linux：本仓库脚本从源码编（静态链接 OpenSSL、c-ares、zlib、Expat、SQLite） | `aria2/` |
 | yt-dlp | 2026.10.26 | 源码 Unlicense；官方打包的目录版含 GPL-3.0-or-later 组件 | 官方 `yt-dlp_macos.zip`、`yt-dlp_win.zip`、`yt-dlp_linux.zip` | `yt-dlp/` |
 | deno | 2.9.8 | MIT | 官方二进制 | `deno/` |
 

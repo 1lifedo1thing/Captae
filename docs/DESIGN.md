@@ -130,12 +130,17 @@ yt-dlp、aria2、ffmpeg、HTTP 状态码、io、网络库的报错都先归类�
   自检（`--version` 对得上，再读一个固定的公开视频）→ 通过了才切换，保留上一个版本。新版在使用中出「组件 / 未知」错误时当场体检，确认是新版的问题就退回并记下坏版本（每日检查不再装它）。
   任何一步失败都只记进 `engines/yt-dlp/state.json`，继续用原来的版本。设置 › 关于里能看版本、上次检查时间，能手动「检查更新」。命令行 `captae update` / `captae engine` 也行。
 - **根证书**：附带的 ffmpeg（静态构建，OpenSSL）找不到系统根证书，启动 ffmpeg、ffprobe、yt-dlp、aria2c 时设 `SSL_CERT_FILE=/etc/ssl/cert.pem`（macOS 自带的根证书包），照样校验证书。
-- **aria2c 从 Homebrew 拷来**（没有官方 arm64 构建）：`fetch-sidecars.sh` 把它依赖的动态库放进 `Contents/Resources/aria2-libs/`、改写加载路径。
-  它带的 libcrypto 还把两样东西写死在打包那台电脑的 Homebrew 目录里，没装 Homebrew（或者 Homebrew 的 OpenSSL 升级过）的 Mac 上都会出问题，2026-11-24 挡住 Homebrew 目录实测才查出来：
-  - OpenSSL 的 legacy 模块：aria2 1.37 一启动就加载它，加载不了直接退出（`OSSL_PROVIDER_load 'legacy' failed`），直链下载、录电台全都用不了。
-    模块随包带着（`aria2-libs/ossl-modules/legacy.dylib`，和带走的 libcrypto 同一个版本），启动安装包里的 aria2c 时用 `OPENSSL_MODULES` 指过去
-    （`tools.rs` 的 `aria2_modules`；yt-dlp 把下载交给 aria2c 时也在 yt-dlp 上设，aria2c 继承）。Developer ID 签名的包开着库校验，也不许加载 Homebrew 签的模块，同一个团队签的随包模块可以。
-  - 根证书：aria2 用 OpenSSL 校验 https，默认读 Homebrew 的 `cert.pem`，读不到就「unable to get local issuer certificate」。上一条的 `SSL_CERT_FILE` 也给 aria2c 设上。
+- **aria2c 从源码编**（没有官方 arm64 构建）：`fetch-sidecars.sh` 和 Linux 版一样用官方源码包编 aria2 1.37.0，OpenSSL 3.5（`no-module`，legacy 提供者编进 libcrypto）、
+  c-ares、zlib、Expat、SQLite 都编成静态库链进去，只动态依赖系统自带的库（libSystem、libc++、Security 框架）。按 `MACOS_MIN`（12.0，官方 ffmpeg、deno 构建要求的系统）编，
+  加 `-Werror=unguarded-availability`：用到比它新的系统函数时直接编译失败（c-ares 的 configure 因此不用 macOS 27 才有的 `pipe2`）。
+  OpenSSL 的配置目录是 `/etc/ssl`，默认证书包就是 macOS 自带的 `/etc/ssl/cert.pem`，上一条的 `SSL_CERT_FILE` 也照样设。
+  最低系统统一是 12.0：Info.plist（`tauri.conf.json` 的 `bundle.macOS.minimumSystemVersion`，0.3.0 及以前是 Tauri 默认的 10.13）、`build-release.sh` 编 Rust 和 C 代码的
+  `MACOSX_DEPLOYMENT_TARGET`（不设的话 cc 按 Xcode SDK 的版本编）、附带程序，`check-bundle.sh` 核对。
+  以前（0.3.0 及以前）拷的是 Homebrew 的 aria2c 和它的动态库，踩过三个坑，都是因为 Homebrew 的东西只为打包那台电脑准备：
+  - Homebrew 按打包那台电脑的系统版本编（要求 macOS 26、27），更早的系统上一启动就 `Symbol not found: _pipe2`（issue #3，macOS 15.7.8）。
+    现在 `fetch-sidecars.sh` 和 `check-bundle.sh` 都检查包里每个程序和库要求的系统不高于 `MACOS_MIN`。
+  - libcrypto 把 OpenSSL 模块目录写死在 Homebrew 里，aria2 1.37 一启动就加载 legacy 模块，加载不了直接退出（`OSSL_PROVIDER_load 'legacy' failed`）；当时随包带模块、用 `OPENSSL_MODULES` 指过去。
+  - 根证书默认读 Homebrew 的 `cert.pem`，读不到就「unable to get local issuer certificate」。
 - **aria2 的 User-Agent**：请求头里没有 User-Agent 时用和 Captae 自己的请求一样的 `net::UA`（像 Chrome）。读取信息（`aria2::head`）用的就是它，
   aria2 自己的 UA 有的网站直接 403，结果读取信息成功、下载却被拒（w3schools 的样片就是这样）。带了登录状态时用登录那边的 User-Agent。
 
@@ -583,7 +588,7 @@ assets/               字体（Geist）、上手引导的剧照、站点图标
 
 ```
 scripts/build-release.sh         打正式安装包：依次运行下面几步，编译时去掉本机路径
-scripts/fetch-sidecars.sh        准备附带的 yt-dlp（目录版）、deno、ffmpeg / ffprobe、aria2c（含动态库和 OpenSSL 模块）、captae；已经有的跳过，下载的都要校验
+scripts/fetch-sidecars.sh        准备附带的 yt-dlp（目录版）、deno、ffmpeg / ffprobe、aria2c（从源码编）、captae；已经有的跳过，下载的都要校验
 cd apps/desktop/src-tauri && cargo tauri build --config tauri.release.conf.json --bundles app
 scripts/sign-macos.sh            钥匙串里有 Developer ID 证书时：整个 app 重签、签完自检，然后交给 Apple 公证、钉上结果（见下面）
 dmgbuild -s apps/desktop/src-tauri/dmg/settings.py …   把 Captae.app 做成 dmg（窗口的背景图、大小、图标位置；装在 target/dmgbuild-venv）；有证书时 dmg 也签名、公证、钉上
@@ -603,14 +608,14 @@ python3 scripts/gen-licenses.py  依赖变了以后重新生成 licenses/rust-cr
 
 `tauri.release.conf.json` 把附带程序（`externalBin`）、插件文件夹、`licenses/`、`THIRD_PARTY_NOTICES.md` 打进安装包，并且给整个 app 做本地签名：`bundle.macOS` 里
 `"signingIdentity": "-"`、`"hardenedRuntime": false`。没有 Apple 的开发者证书时，不封好整个 app 的签名（只有链接器给主程序加的临时签名、Info.plist 和资源没封），
-从网上下载后打开很可能被说成「已损坏」；hardened runtime 只在公证时有用，本地签名时开着它，aria2 加载不了自己带的动态库（没有 Team ID，过不了库校验），deno 也会因为没有 JIT 授权跑不了 JS。
+从网上下载后打开很可能被说成「已损坏」；hardened runtime 只在公证时有用，本地签名时开着它，yt-dlp 加载不了自己带的 Python 库（没有 Team ID，过不了库校验），deno 也会因为没有 JIT 授权跑不了 JS。
 
 **Developer ID 签名和公证**：钥匙串里有「Developer ID Application」证书时，`build-release.sh` 在 Tauri 本地签完以后用 `scripts/sign-macos.sh` 由里到外整个重签，
 都开 hardened runtime、带时间戳：
 - yt-dlp 目录版带的 `Python.framework`：官方 zip 打包时把符号链接展开成了完整的副本（`Versions/Current`、framework 顶层的 `Python` 和 `Resources`，还有 framework 外面的 `_internal/Python`），
   codesign 认不出这是什么 bundle（bundle format is ambiguous），签不了。先恢复成 PyInstaller 原来的符号链接（只换内容和版本目录里一模一样的），再整个当 framework 签。
-- Resources 里其余的 Mach-O 一个个签（yt-dlp 的引导程序和 .so、aria2 的动态库和 OpenSSL 模块），然后 MacOS 里的附带程序，最后整个 app。
-- 同一个团队签的库能过库校验（aria2 的动态库、随包的 OpenSSL 模块都能加载）；deno 带 `src-tauri/entitlements/deno.plist`（JIT），没有它开着 hardened runtime 跑不了 JS（实测一跑 JS 就崩）；
+- Resources 里其余的 Mach-O 一个个签（yt-dlp 的引导程序和 .so），然后 MacOS 里的附带程序，最后整个 app。
+- 同一个团队签的库能过库校验（yt-dlp 的 Python 库都能加载；aria2c 的依赖都静态链在里面）；deno 带 `src-tauri/entitlements/deno.plist`（JIT），没有它开着 hardened runtime 跑不了 JS（实测一跑 JS 就崩）；
   yt-dlp 不用额外授权（实测 `--version`、`--list-impersonate-targets`、模拟 Chrome 读网址都正常）。
 - 签完自检：在 hardened runtime 下、用 `sandbox-exec` 挡住 `/opt/homebrew` 和 `/usr/local`（模拟没装 Homebrew 的 Mac），把附带程序都跑一遍，有一个跑不了就停下，不交给 Apple。
 

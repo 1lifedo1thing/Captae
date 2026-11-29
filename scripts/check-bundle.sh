@@ -2,9 +2,10 @@
 # 检查打好的 macOS 安装包（dmg）。只读挂载、看完就卸载；不运行桌面端，不安装，不碰用户的数据。
 #
 #   1. 安装包和 Captae.app 的大小；Info.plist 的标识、版本（和 tauri.conf.json 对照）
-#   2. 附带程序齐不齐：captae、yt-dlp、deno、ffmpeg、ffprobe、aria2c（含 aria2 的动态库和 OpenSSL 模块），
+#   2. 附带程序齐不齐：captae、yt-dlp、deno、ffmpeg、ffprobe、aria2c（依赖库都静态链在里面，只动态依赖系统的库），
 #      都跑得出版本（干净的 PATH、临时的 HOME 和 CAPTAE_HOME，用 sandbox-exec 挡住 /opt/homebrew 和 /usr/local，模拟没装 Homebrew 的 Mac），
-#      codesign -v 能过；版本和 fetch-sidecars.sh 写的一致；程序和库的加载路径里没有 Homebrew 的目录
+#      codesign -v 能过；版本和 fetch-sidecars.sh 写的一致；程序和库的加载路径里没有 Homebrew 的目录；
+#      每个程序和库要求的系统都不高于 fetch-sidecars.sh 的 MACOS_MIN（issue #3：Homebrew 版 aria2c 要求 macOS 26，老一点的 Mac 上起不来）
 #   3. 签名和公证：整个 Captae.app 的签名封好没有（没封好的话，从网上下载后打开很可能被系统说成「已损坏」）；
 #      用 Developer ID 签的：每个程序和库同一个团队、hardened runtime、时间戳、公证结果钉在 app 和 dmg 上、Gatekeeper 认；只是本地签名的提醒一条
 #   4. 正式构建：嵌进桌面端的前端文件里没有演示数据（src/dev/），图片只有上手引导的剧照；
@@ -90,7 +91,10 @@ want_id="$(conf identifier)"
 want_ver="$(conf version)"
 if [[ -n "$want_id" && "$id" == "$want_id" ]]; then pass "标识 $id"; else fail "标识 ${id}（tauri.conf.json 是 ${want_id:-读不到}）"; fi
 if [[ -n "$want_ver" && "$ver" == "$want_ver" ]]; then pass "版本 ${ver}（构建号 ${build}）"; else fail "版本 ${ver}（tauri.conf.json 是 ${want_ver:-读不到}）"; fi
-pass "主程序 ${exe}，最低系统版本 ${minos:-没写}"
+pass "主程序 ${exe}"
+# Info.plist 写的最低系统要和 fetch-sidecars.sh 的 MACOS_MIN 一样：写低了，老系统上装得上、附带程序却跑不了；写高了，能跑的系统也打不开
+want_minos="$(grep -E '^MACOS_MIN=' "$ROOT/scripts/fetch-sidecars.sh" 2>/dev/null | head -1 | sed -E 's/^MACOS_MIN="?([^"]*)"?.*/\1/')"
+if [[ -n "$want_minos" && "$minos" == "$want_minos" ]]; then pass "最低系统版本 macOS ${minos}"; else fail "最低系统版本 ${minos:-没写}（fetch-sidecars.sh 的 MACOS_MIN 是 ${want_minos:-读不到}；改 tauri.conf.json 的 bundle.macOS.minimumSystemVersion）"; fi
 
 # ---------- 2. 附带程序 ----------
 section "2. 附带程序（干净的 PATH，HOME 和 CAPTAE_HOME 都是临时目录，看不到 Homebrew 的目录）"
@@ -102,13 +106,15 @@ if [[ -x /usr/bin/sandbox-exec ]]; then
 else
   warn "没有 sandbox-exec：附带程序照常在这台电脑上跑，看不出它们是不是用到了 Homebrew 的东西"
 fi
-MODS="$C/Resources/aria2-libs/ossl-modules"
 run() { ${nobrew[@]+"${nobrew[@]}"} env -i PATH=/usr/bin:/bin HOME="$SANDBOX" CAPTAE_HOME="$SANDBOX/captae" "$@" 2>&1 | head -1; }
-want_of() { grep -E "^$1=" "$ROOT/scripts/fetch-sidecars.sh" 2>/dev/null | head -1 | sed -E 's/^[A-Z_]+="?([^"]*)"?.*/\1/'; }
+want_of() { grep -E "^$1=" "$ROOT/scripts/fetch-sidecars.sh" 2>/dev/null | head -1 | sed -E 's/^[A-Z0-9_]+="?([^"]*)"?.*/\1/'; }
 want_ytdlp="$(want_of YTDLP_VER)"
 want_deno="$(want_of DENO_VER)"
 want_ffmpeg="$(want_of FFMPEG_BASE | sed -E 's/.*_([0-9.]+)$/\1/')"
-check_tool() { # 名字 路径 参数 期望出现在版本行里的字符串 [额外的环境变量，如 OPENSSL_MODULES=…]
+want_aria2="$(want_of ARIA2_VER)"
+want_openssl="$(want_of OPENSSL_VER)"
+macos_min="$(want_of MACOS_MIN)"
+check_tool() { # 名字 路径 参数 期望出现在版本行里的字符串 [额外的环境变量，如 名字=值]
   local name="$1" path="$2" arg="$3" want="${4:-}" extra="${5:-}"
   if [[ ! -x "$path" ]]; then
     fail "${name}：没有（${path#"$C"/}）"
@@ -132,12 +138,14 @@ check_tool yt-dlp "$C/Resources/yt-dlp/yt-dlp_macos" --version "$want_ytdlp"
 check_tool deno "$C/MacOS/deno" --version "deno $want_deno"
 check_tool ffmpeg "$C/MacOS/ffmpeg" -version "version $want_ffmpeg"
 check_tool ffprobe "$C/MacOS/ffprobe" -version "version $want_ffmpeg"
-# aria2c 和 Captae 启动它时一样指向随包带的 OpenSSL 模块（crates/captae-core/src/tools.rs 的 aria2_modules）
-check_tool aria2c "$C/MacOS/aria2c" --version "aria2 version" "OPENSSL_MODULES=$MODS"
-if [[ -f "$MODS/legacy.dylib" ]] && codesign -v "$MODS/legacy.dylib" 2>/dev/null; then
-  pass "aria2 要加载的 OpenSSL legacy 模块随包带着（aria2-libs/ossl-modules），codesign -v 通过"
-else
-  fail "没有 aria2-libs/ossl-modules/legacy.dylib，或者签名验证不过：没有它，没装 Homebrew 的 Mac 上 aria2c 一启动就退出（scripts/fetch-sidecars.sh 会带上）"
+check_tool aria2c "$C/MacOS/aria2c" --version "aria2 version $want_aria2"
+if [[ -x "$C/MacOS/aria2c" ]]; then
+  av="$(${nobrew[@]+"${nobrew[@]}"} env -i PATH=/usr/bin:/bin HOME="$SANDBOX" "$C/MacOS/aria2c" --version 2>&1)"
+  # aria2 按 OpenSSL 1.x 的老格式解析版本号，3.5.9 显示成「OpenSSL/3.5.0i」，所以只比主次版本
+  if grep -q "OpenSSL/${want_openssl%.*}\." <<<"$av"; then pass "aria2c 用的是静态链进去的 OpenSSL ${want_openssl%.*}（$(grep -o 'OpenSSL/[^ ]*' <<<"$av")；legacy 提供者编在里面，不用另带模块文件）"; else fail "aria2c 的 TLS 库不对：$(grep -i -E 'ssl|tls' <<<"$av" | head -2 | tr '\n' ' ')"; fi
+  deps="$(otool -L "$C/MacOS/aria2c" 2>/dev/null | tail -n +2 | awk '{print $1}')"
+  bad="$(grep -v -E '^(/usr/lib/|/System/Library/)' <<<"$deps" || true)"
+  if [[ -z "$bad" ]]; then pass "aria2c 只动态依赖系统的库：$(xargs -n1 basename <<<"$deps" | tr '\n' ' ')"; else fail "aria2c 动态依赖了系统以外的库：$(tr '\n' ' ' <<<"$bad")"; fi
 fi
 # 程序和库的加载路径里不能有 Homebrew 的目录（别人的 Mac 上没有）
 brewrefs=""
@@ -153,18 +161,25 @@ if [[ -z "$brewrefs" ]]; then
 else
   fail "这些的加载路径里有 Homebrew 的目录（别人的 Mac 上加载不了）：$(cut -c 1-300 <<<"$brewrefs")"
 fi
-libs_bad=""
-for f in "$C"/Resources/aria2-libs/*.dylib; do
-  [[ -e "$f" ]] || continue
-  codesign -v "$f" 2>/dev/null || libs_bad="$libs_bad $(basename "$f")"
-done
-nlibs="$(ls "$C"/Resources/aria2-libs/*.dylib 2>/dev/null | wc -l | tr -d ' ')"
-if [[ "$nlibs" == 0 ]]; then
-  fail "aria2 的动态库：Resources/aria2-libs/ 是空的"
-elif [[ -n "$libs_bad" ]]; then
-  fail "aria2 的动态库签名验证不过：$libs_bad"
+# 每个程序和库要求的系统（arm64 那份的 minos；老的 LC_VERSION_MIN_MACOSX 也认）都不能高于 MACOS_MIN：
+# Homebrew 的东西按打包那台电脑的系统版本编，混进来的话只有新系统能用（issue #3）。主程序也算在里面
+# 不接 head：pipefail 下 awk 被 head 提前关掉管道会算失败，set -e 时整个脚本悄悄退出
+minos_of() { vtool -arch arm64 -show-build "$1" 2>/dev/null | awk '$1 == "cmd" {c = $2} m == "" && ((c == "LC_BUILD_VERSION" && $1 == "minos") || (c == "LC_VERSION_MIN_MACOSX" && $1 == "version")) {m = $2} END {print m}' || true; }
+newer() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0) } exit 1 }'; }
+if [[ -z "$macos_min" ]]; then
+  fail "读不到 scripts/fetch-sidecars.sh 里的 MACOS_MIN"
 else
-  pass "aria2 的动态库 $nlibs 个，codesign -v 都通过"
+  too_new=""
+  while IFS= read -r -d '' f; do
+    [[ "$(file -b "$f")" == *Mach-O* ]] || continue
+    m="$(minos_of "$f")"
+    if [[ -z "$m" ]] || newer "$m" "$macos_min"; then too_new="$too_new ${f#"$C"/}（${m:-看不出}）"; fi
+  done < <(find "$C/MacOS" "$C/Resources" -type f -print0)
+  if [[ -z "$too_new" ]]; then
+    pass "${nmach} 个程序和库要求的系统都不高于 macOS ${macos_min}"
+  else
+    fail "这些要求的系统比 macOS $macos_min 新，老一点的 Mac 上运行不了：$(cut -c 1-400 <<<"$too_new")"
+  fi
 fi
 # deno 要真的跑一段 JS（yt-dlp 解 YouTube 的验证靠它）：开了 hardened runtime 又没有 allow-jit 授权时，--version 能过、跑 JS 会崩
 js="$(${nobrew[@]+"${nobrew[@]}"} env -i PATH=/usr/bin:/bin HOME="$SANDBOX" DENO_NO_UPDATE_CHECK=1 "$C/MacOS/deno" eval 'console.log(6 * 7)' 2>&1 | tail -1)"
@@ -271,8 +286,9 @@ for bin in "$main" "$C/MacOS/captae"; do
   hits="$(strings -a "$bin" | grep -o -E 'CAPTAE_TEST_[A-Z_]+|login-test\.json|clip-test\.json|eval\.js' | sort -u | tr '\n' ' ')"
   if [[ -n "$hits" ]]; then fail "$(basename "$bin") 里有调试钩子：$hits"; else pass "$(basename "$bin") 里没有 CAPTAE_TEST_、login-test.json、clip-test.json、eval.js"; fi
 done
-# Rust 默认把源码路径写进程序（依赖在 ~/.cargo/registry/src/ 下），带着打包人的用户名。只数不打印，免得把用户名印出来
-for bin in "$main" "$C/MacOS/captae"; do
+# Rust 默认把源码路径写进程序（依赖在 ~/.cargo/registry/src/ 下），带着打包人的用户名。只数不打印，免得把用户名印出来。
+# aria2c 也是在打包这台电脑上编的（scripts/fetch-sidecars.sh），一起查
+for bin in "$main" "$C/MacOS/captae" "$C/MacOS/aria2c"; do
   n="$(strings -a "$bin" | grep -E '/Users/[^/[:space:]]+/' | grep -c -v '/Users/Shared/' || true)"
   if [[ "${n:-0}" == 0 ]]; then pass "$(basename "$bin") 里没有本机主目录的路径"; else fail "$(basename "$bin") 里有 $n 处本机主目录的路径（里面有用户名）：用 scripts/build-release.sh 打包，编译时会去掉"; fi
 done

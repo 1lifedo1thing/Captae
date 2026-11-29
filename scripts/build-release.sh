@@ -14,7 +14,8 @@
 #    没有证书时照旧只做本地签名（Tauri 签的 adhoc），不公证：下载的人第一次打开要到「系统设置 › 隐私与安全性」里点「仍要打开」。
 #
 # 用法：scripts/build-release.sh
-# 需要：Rust、Node（apps/desktop 里 npm ci 过）、tauri-cli、Python 3.11 以上（dmgbuild 要求；用 PYTHON=<路径> 指定别的）。
+# 需要：Rust、Node（apps/desktop 里 npm ci 过）、tauri-cli、Python 3.11 以上（dmgbuild 要求；用 PYTHON=<路径> 指定别的）、
+#       pkg-config（fetch-sidecars.sh 从源码编 aria2 时用，brew install pkg-config）。
 # 签名和公证（都不设时自动找）：
 #   CAPTAE_SIGN_IDENTITY   证书名，不设就用钥匙串里第一个「Developer ID Application: …」；设成 - 就只做本地签名、不公证
 #   公证用 App Store Connect API 密钥：
@@ -55,6 +56,10 @@ CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${rust_flags[*]}")"
 export CARGO_ENCODED_RUSTFLAGS
 export CFLAGS="${CFLAGS:-} ${c_flags[*]}"
 export CXXFLAGS="${CXXFLAGS:-} ${c_flags[*]}"
+# Rust 和 cc 编的 C 代码（SQLite、ring 这些）都按 macOS 12.0 编，和 Info.plist 写的最低系统（tauri.conf.json 的 bundle.macOS.minimumSystemVersion）、
+# fetch-sidecars.sh 的 MACOS_MIN 一样。不设的话 cc 用这台电脑上 Xcode SDK 的版本（现在是 27.2），哪天某个 C 库用上新系统才有的函数，
+# 老一点的 Mac 上就会像 issue #3 的 aria2c 一样启动不了（2026-11-29 比较过：按 SDK 编和按 11.0 编的命令行引用的系统符号一样，0.3.0 还没碰上）
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 
 # ---------- 签名和公证用哪张证书、什么凭据（先定下来，免得编译了半天才发现不对） ----------
 # shellcheck disable=SC1091
