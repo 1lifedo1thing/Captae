@@ -172,6 +172,16 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 - 没做的：真窗口里没看过；7 种语言的译文是 AI 翻的；从 X 时间线下的视频入库时标题是「主页 / X」、帖子文字没存（插件那边的事，影响搜索和分类，没在这一轮做）；
   手机端（`apps/ios`、`apps/android`）的素材库还没有分类（`captae-remote` 的 `/v1/library` 没加分类参数）。
 
+## 只下一段（2026-11-29，GitHub issue #4）
+
+用户在 issue #4 里要「片段下载」。做法见 `docs/DESIGN.md` 4.9：桌面端输入框「+」›「只下一段…」填开始、结束时间（不做读完信息后拖把手，用户选的是填时间），AI 助手 `download` 加 `start` / `end` / `precise`，命令行 `--section 1:23-4:56 [--precise]`；插件面板没加。
+网页视频用 yt-dlp `--download-sections` 只下这一段，直链和 M3U8 整个下完再截。只下了一段的素材标 `clip`，不算这个链接「下载过了」。
+- **测试**：`cargo test -p captae-core`（289 个单元测试 + 端到端，含新加的 `section_download`）、`-p captae-cli`、`-p captae-mobile` 全过；Windows 交叉检查通过；`tsc`、演示构建、`i18n.py check --strict` 通过（8 种语言的词条都补了）。
+  Docker 的 Ubuntu 22.04 里核心库单元测试 286 过、2 个没过（还是 `engine::remux` 那两个，容器里 ffmpeg 4.4.2 的问题）；端到端测试在容器里网页那一步过了，直链那一步和原有的 `end_to_end` 一样挂在容器里 apt 的 aria2 1.36 不认 `--no-want-digest-header`（和这次无关）。
+  演示构建的截图在 `work/shots/section/`（脚本 `work/clip/test/section_shot.py`）。
+- **没做**：插件面板里填时间；手机端导入从电脑传来的片段时不带 `clip` 标记；演示数据的译文表（`mock-i18n.json`，维护者本机用 Gemini 生成）没重新生成，演示版换成别的语言时「只下 …」那几个字还是中文。
+- **要在真机上看的**：真窗口里的弹层、真 YouTube 链接只下一段（本机测的是本地测试网页）。
+
 ## 目录
 
 ```

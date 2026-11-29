@@ -310,7 +310,7 @@ pub struct TrimOpts {
 }
 
 /// 片段文件名里的时间：83.4 秒 → 「1.23,4」（文件名里不能有冒号）
-fn trim_label(t: f64) -> String {
+pub(crate) fn trim_label(t: f64) -> String {
     let tenths = (t.max(0.0) * 10.0).round() as u64;
     let (s, f) = (tenths / 10, tenths % 10);
     let base = if s >= 3600 { format!("{}.{:02}.{:02}", s / 3600, s % 3600 / 60, s % 60) } else { format!("{}.{:02}", s / 60, s % 60) };

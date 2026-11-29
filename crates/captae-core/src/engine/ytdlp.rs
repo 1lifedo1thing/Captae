@@ -117,10 +117,17 @@ pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Optio
         "-P".into(),
         format!("temp:{}", tmp.display()),
         "-o".into(),
-        "%(title).150B.%(ext)s".into(),
+        out_template(req.section.as_ref(), None),
         "-f".into(),
         format_selector(req, no_watermark, shape.vertical),
     ];
+    if let Some(sec) = req.section.filter(|_| !shape.image) {
+        // 只下一段：yt-dlp 交给 ffmpeg 从网址里截（不整个下完）。精确剪切时在剪切点补关键帧（要重新编码，慢）
+        a.extend(["--download-sections".into(), sec.ytdlp()]);
+        if sec.precise {
+            a.push("--force-keyframes-at-cuts".into());
+        }
+    }
     if let Some(f) = ffmpeg {
         a.push("--ffmpeg-location".into());
         a.push(f.display().to_string());
@@ -158,7 +165,8 @@ pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Optio
         // DASH / HLS 分段站点：同时下几段，跟着「下载加速」走
         a.extend(["-N".into(), (n / 2).clamp(1, 8).to_string()]);
     }
-    if let Some((aria, n)) = use_aria2 {
+    // 只下一段时 yt-dlp 用 ffmpeg 下，不交给 aria2c
+    if let Some((aria, n)) = use_aria2.filter(|_| req.section.is_none() || shape.image) {
         a.extend([
             "--downloader".into(),
             format!("{}", aria.display()),
@@ -176,6 +184,19 @@ pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Optio
         a.extend(raw.iter().cloned());
     }
     a
+}
+
+/// 输出文件名。只下一段时在标题后面加上这一段的时间，和素材库剪辑的片段一样（「标题 1.23-4.56.mp4」）。
+/// 没写结束时间时用视频的时长 `dur`（读取信息时拿到的），还不知道就只写开始
+pub fn out_template(sec: Option<&crate::model::Section>, dur: Option<f64>) -> String {
+    match sec {
+        Some(s) => {
+            let end = s.end.or(dur).map(crate::ffmpeg::trim_label).unwrap_or_default();
+            // 文件名里的 % 是 yt-dlp 模板的记号；trim_label 只有数字、点和逗号，不用转义
+            format!("%(title).150B {}-{end}.%(ext)s", crate::ffmpeg::trim_label(s.start))
+        }
+        None => "%(title).150B.%(ext)s".into(),
+    }
 }
 
 // ------------------------------------------------------------------ 读取信息
@@ -1163,6 +1184,10 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
     let aria = if ctx.settings.ytdlp_use_aria2 && !live { ctx.tools.path(Tool::Aria2).ok() } else { None };
     req.threads = req.threads.or(Some(ctx.settings.threads));
     let mut args = download_args(&req, out_dir, tmp, ffmpeg.as_deref(), aria.as_deref().map(|p| (p, ctx.settings.threads)), no_watermark, shape, remux);
+    // 只下一段、没写结束时间：文件名里的结束时间用读取信息时拿到的时长
+    if let (Some(sec), Some(i)) = (req.section.filter(|s| s.end.is_none()), args.iter().position(|x| x == "-o")) {
+        args[i + 1] = out_template(Some(&sec), snap.meta.as_ref().and_then(|m| m.duration));
+    }
     // 读取信息时 YouTube 换过客户端：信息过期重新解析时也用那一组
     args.extend(snap.probe_args.iter().cloned());
     // 登录状态：临时 cookies 文件只给这一次的 yt-dlp 用，yt-dlp 退出后 `_cookies` 被丢掉时删掉（取消时也一样）
@@ -1706,6 +1731,33 @@ mod tests {
         let mut yt = json!({"url": "https://rr3---sn.googlevideo.com/videoplayback", "http_headers": {"Accept": "text/html"}});
         prepare_info(&mut yt);
         assert_eq!(yt["http_headers"]["Accept"], "text/html", "别的网站不动");
+    }
+
+    /// issue #4：只下一段
+    #[test]
+    fn args_section() {
+        use crate::model::Section;
+        let aria = Path::new("/bin/aria2c");
+        let sec = Section { start: 83.0, end: Some(296.0), precise: false };
+        let r = AddRequest { section: Some(sec), ..Default::default() };
+        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, Some((aria, 8)), false, Shape::default(), true);
+        let at = |a: &[String], k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
+        assert_eq!(at(&a, "--download-sections").as_deref(), Some("*83-296"));
+        assert_eq!(at(&a, "-o").as_deref(), Some("%(title).150B 1.23-4.56.%(ext)s"));
+        assert!(!a.contains(&"--force-keyframes-at-cuts".to_string()));
+        assert!(!a.contains(&"--downloader".to_string()), "只下一段时不交给 aria2c");
+        // 精确剪切
+        let r = AddRequest { section: Some(Section { precise: true, ..sec }), ..Default::default() };
+        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, None, false, Shape::default(), true);
+        assert!(a.contains(&"--force-keyframes-at-cuts".to_string()));
+        // 单张图片：没有时间段，照常下
+        let a = download_args(&r, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, Some((aria, 8)), false, Shape { vertical: false, image: true }, true);
+        assert!(!a.contains(&"--download-sections".to_string()) && a.contains(&"--downloader".to_string()));
+        // 不写结束：文件名用视频的时长，还不知道时只写开始
+        let open = Section { start: 90.0, end: None, precise: false };
+        assert_eq!(out_template(Some(&open), Some(3723.0)), "%(title).150B 1.30-1.02.03.%(ext)s");
+        assert_eq!(out_template(Some(&open), None), "%(title).150B 1.30-.%(ext)s");
+        assert_eq!(out_template(None, Some(10.0)), "%(title).150B.%(ext)s");
     }
 
     #[test]

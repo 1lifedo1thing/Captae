@@ -684,6 +684,24 @@ button {
   align-items: center;
   gap: 4px;
 }
+/* 只下一段的小弹层（Composer 的 SectionPopover）：开始、结束并排，下面是精确剪切和按钮 */
+.cp-secpop form {
+  display: grid;
+  gap: 14px;
+}
+.cp-secpop-times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.cp-secpop-times input {
+  font-variant-numeric: tabular-nums;
+}
+.cp-secpop-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
 .cp-send {
   width: 30px;
   height: 30px;

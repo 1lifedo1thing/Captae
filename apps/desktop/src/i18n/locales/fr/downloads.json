@@ -248,5 +248,19 @@
   "文字已写进素材库": "Texte ajouté à la Bibliothèque",
   "没能打开": "Ouverture impossible",
   "字幕没下成": "Impossible de télécharger les sous-titres",
-  "从列表里去掉": "Retirer de la liste"
+  "从列表里去掉": "Retirer de la liste",
+  "改要下的那一段…": "Modifier la partie à télécharger…",
+  "只下一段…": "Télécharger seulement une partie…",
+  "只下 {range}": "Seulement {range}",
+  "写成 1:23 或秒数": "Saisissez 1:23 ou des secondes",
+  "写成 4:56 或秒数": "Saisissez 4:56 ou des secondes",
+  "要晚于开始时间": "Doit être après le début",
+  "只下一段": "Télécharger seulement une partie",
+  "网页视频只下这一段；直链和 M3U8 先整个下完，再截出这一段": "Pour les vidéos de pages web, seule cette partie est téléchargée ; les liens directs et M3U8 sont téléchargés en entier, puis rognés",
+  "开始§时间段": "Début",
+  "结束§时间段": "Fin",
+  "结尾": "Jusqu’à la fin",
+  "精确到帧，要重新编码，慢一些；不开时按关键帧切，开头可能早一点": "Coupe à l’image près, mais réencode et prend plus de temps. Désactivé, la coupe se fait sur les images clés et peut commencer un peu plus tôt",
+  "改回整个下载": "Revenir au téléchargement complet",
+  "{start}–结尾": "{start}–fin"
 }

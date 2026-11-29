@@ -34,7 +34,7 @@ import { notify } from "@/lib/notify";
 import { getPref, setPref } from "@/lib/prefs";
 import { clearParams, useRoute } from "@/lib/route";
 import { addJob, getState, isActive, jobAction, onEvent, setSettings, useApp } from "@/lib/store";
-import type { Job } from "@/lib/types";
+import type { Job, Section } from "@/lib/types";
 import { CaptaeLogo, Icon, IconSwap, SiteIcon } from "@/parts";
 import { openDialog, queueAhead, useLoginWait } from "@/shell/actions";
 import { Topbar } from "@/shell/Topbar";
@@ -69,6 +69,7 @@ export function Downloads() {
     return f in FMT ? (f as FmtChoice) : "best";
   });
   const [preset, setPreset] = useState("");
+  const [section, setSection] = useState<Section | null>(null);
   const [busy, setBusy] = useState(false);
   const [clip, setClip] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<Job | null>(null);
@@ -163,10 +164,13 @@ export function Downloads() {
     busyRef.current = true;
     setBusy(true);
     try {
-      const j = await addJob({ url: d.url, ...FMT[fmt].req, preset: preset || null, origin: fromClip ? "clipboard" : "ui" });
+      // 只下一段是给输入框里那条链接选的：剪贴板提示卡上点的「下载」是另一条链接，整个下载
+      const sec = fromClip ? null : section;
+      const j = await addJob({ url: d.url, ...FMT[fmt].req, preset: preset || null, section: sec, origin: fromClip ? "clipboard" : "ui" });
       if (!fromClip) {
         setUrl("");
         setPreset("");
+        setSection(null);
       }
       setTab("run");
       setSel(j.id);
@@ -235,6 +239,8 @@ export function Downloads() {
       onFmt={setFmt}
       preset={preset}
       onPreset={setPreset}
+      section={section}
+      onSection={setSection}
       busy={busy}
       onSubmit={() => submit(url)}
       onPaste={pasteClipboard}

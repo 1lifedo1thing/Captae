@@ -213,6 +213,21 @@ cookies 多新、登没登录都一样（源码里写着 TODO）。网页自己�
 - **信息过期**：直链几小时后失效，下载前信息超过 30 分钟（排队、暂停久了）时 yt-dlp 自己重新解析会失败，所以抖音的任务这时从网页重新读一次（`queue.rs` 下载那一步）。
 - Windows、Linux 编译通过，没在真系统上跑过：网页那块用登录存储的目录（`<数据目录>/login-store`），设置和登录窗口那块一样（WebView2 同一个用户数据目录的几块 webview 设置必须一致）。
 
+### 4.9 只下一段（GitHub issue #4，2026-11-29）
+
+`AddRequest.section = {start, end?, precise}`（秒；`model::Section`，解析「1:23」「1:23-4:56」、核对、`label()`「1:23–4:56」、`ytdlp()`「*83-296」都在这里）。三个入口：
+桌面端输入框「+」›「只下一段…」（affectUI `Popover` + `TextField` + `Switch`，选了以后输入框右边出现「只下 1:23–4:56」按钮，点它改或「改回整个下载」；加完任务清掉；剪贴板提示卡的「下载」不带）、
+AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的报 `BAD_ARGS`；结果里多一个 `section`）、命令行 `download --section 1:23-4:56 [--precise]`（转成同样的三个参数）。
+
+- **核对**：`Core::add` 拒绝结束早于开始、从 0 到结尾（就是整个视频）、和 `record_live` 一起用（录完在素材库里剪）。读完信息知道时长以后：开始超过时长就失败（不下），结束超过时长当成下到最后；yt-dlp 选到的是单张图片时提醒一句、整个下。
+- **网页（yt-dlp）**：加 `--download-sections *83-296`，精确剪切再加 `--force-keyframes-at-cuts`。yt-dlp 截片段只能交给 ffmpeg 下，所以不交给 aria2c。文件名 `%(title).150B 1.23-4.56.%(ext)s`
+  （时间写法和素材库剪辑的片段一样，`ffmpeg::trim_label`；没写结束时用读到的时长）。
+- **直链、M3U8**：没法只下一段，整个下完再用 `ffmpeg::trim`（素材库剪辑的同一个函数）截出这一段，删掉整个文件，进度在「处理」那一步。
+- **下完以后**：4.5 的「比网页说的短很多就是试看片段」不核对只下一段的任务。素材库标题后面加上时间段；`assets.clip = 1`（老的素材库打开时补列），按链接查「下载过没有」（`find_by_url`）时跳过，
+  和直播录像一样（插件按钮、发给 AI 找现成素材都不把一段当成整个视频）；从它转换、剪辑出来的跟着标。手机端导入（`captae-mobile` 的 `ImportInfo`）还没带这个标记。
+- **界面**：任务的 `fmt` 后面写「只下 1:23–4:56」（下载列表、详情、插件面板都直接显示 `fmt`），任务上另有 `section` 字段。测试：`model::section_tests`、`ytdlp::tests::args_section`、`agent::tests::section_args`、
+  `library::tests::clips_are_not_downloaded`、端到端 `tests/e2e.rs` 的 `section_download`（网页、直链、M3U8、AI 工具、开始超过时长各一次）。
+
 ## 5. 登录和人机验证
 
 原则：用户自己登录、自己点验证，Captae 只是把登录状态交给下载引擎。不自动破解验证码，不绕过 DRM。登录状态有三个来源，按这个顺序用：
@@ -302,7 +317,7 @@ AI 访问关掉时 `tools/list` 返回空列表，单独关掉的工具不出现
 AI 助手页据此显示「已连接 · Claude Desktop · 2 分钟前用过」。工具名只用小写字母和下划线，界面上显示成 `captae.library.query` 这种样子。
 
 - `download` 失败返回 `{"error": "DOWNLOAD_FAILED", "message", "code", "raw", "action", "next", "startsAt"?}`，AI 能据此告诉用户下一步。遇到列表、没给 `items` 时返回 `status: "choose"` 和 `entries`，
-  AI 用同一个链接加 `items` 再调一次；`record_live: true` 从现在开始录直播。
+  AI 用同一个链接加 `items` 再调一次；`record_live: true` 从现在开始录直播；`start` / `end` / `precise` 只下一段（4.9）。
 - 基础模式下 AI 只能用这些参数，Captae 自己决定编码细节；高级模式打开后才接受 `ytdlp_args`、`aria2_args`、`ffmpeg_args`、`overwrite`。用户可以整体关掉 AI 访问，也可以单独关某个工具。
   每次调用（包括被拒绝的）都记录。AI 助手看不到任何 cookie；它发起的下载交给桌面端时，和其他任务一样按第 5 节的规则用登录状态。
 

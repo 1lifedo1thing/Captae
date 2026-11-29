@@ -248,5 +248,19 @@
   "文字已写进素材库": "Text zur Mediathek hinzugefügt",
   "没能打开": "Öffnen fehlgeschlagen",
   "字幕没下成": "Untertitel-Download fehlgeschlagen",
-  "从列表里去掉": "Aus der Liste entfernen"
+  "从列表里去掉": "Aus der Liste entfernen",
+  "改要下的那一段…": "Abschnitt ändern…",
+  "只下一段…": "Nur einen Abschnitt herunterladen…",
+  "只下 {range}": "Nur {range}",
+  "写成 1:23 或秒数": "1:23 oder Sekunden eingeben",
+  "写成 4:56 或秒数": "4:56 oder Sekunden eingeben",
+  "要晚于开始时间": "Muss nach dem Anfang liegen",
+  "只下一段": "Nur einen Abschnitt herunterladen",
+  "网页视频只下这一段；直链和 M3U8 先整个下完，再截出这一段": "Bei Videos auf Webseiten wird nur dieser Abschnitt geladen. Direktlinks und M3U8 werden ganz heruntergeladen und dann gekürzt",
+  "开始§时间段": "Anfang",
+  "结束§时间段": "Ende",
+  "结尾": "Bis zum Schluss",
+  "精确到帧，要重新编码，慢一些；不开时按关键帧切，开头可能早一点": "Schneidet bildgenau, kodiert aber neu und dauert länger. Ausgeschaltet wird an Schlüsselbildern geschnitten, der Anfang kann etwas früher liegen",
+  "改回整个下载": "Wieder ganz herunterladen",
+  "{start}–结尾": "{start}–Ende"
 }

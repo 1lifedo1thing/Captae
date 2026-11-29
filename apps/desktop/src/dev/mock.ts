@@ -794,6 +794,10 @@ export function createMock() {
         : req.quality
           ? `${req.format || "MP4"} · ${req.quality}`
           : `${req.format === "保持原格式" ? "原格式" : req.format || "MP4"} · 最清晰`;
+      // 只下一段：和真后端一样写在 fmt 后面（「MP4 · 最清晰 · 只下 1:23–4:56」）
+      const sec = req.section ?? undefined;
+      const clk = (x: number) => (x < 0.5 ? "0:00" : `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`);
+      const fmtSec = sec ? `${fmt} · 只下 ${clk(sec.start)}–${sec.end != null ? clk(sec.end) : "结尾"}` : fmt;
       const j = job({
         id,
         title: bare(req.url),
@@ -801,7 +805,8 @@ export function createMock() {
         phase: "probe",
         state: manual || running < state.settings.concurrency ? "run" : "queue",
         boost: manual,
-        fmt,
+        fmt: fmtSec,
+        section: sec,
         audio: !!req.audio_only,
         pri: manual ? Math.min(0, ...pris) - 1 : Math.max(0, ...pris) + 1,
       });

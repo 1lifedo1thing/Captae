@@ -17,7 +17,7 @@ use crate::sniff::Sniffed;
 use crate::tools::Toolbox;
 use crate::tr;
 use crate::util::{clock, mb, now_ms};
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -290,6 +290,12 @@ impl Core {
         if let Some(p) = &preset {
             p.apply_download(&mut req);
         }
+        if let Some(sec) = &req.section {
+            sec.check().map_err(|m| anyhow!(m))?;
+            if req.record_live {
+                bail!(tr!("录直播不能只下一段，录完以后可以在素材库里剪"));
+            }
+        }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let min_pri = self.jobs.lock().unwrap().values().map(|j| j.pri).min().unwrap_or(0);
         let max_pri = self.jobs.lock().unwrap().values().map(|j| j.pri).max().unwrap_or(0);
@@ -317,6 +323,10 @@ impl Core {
         let fmt = match &req.preset {
             // 界面按「 · 」拆这一串，分隔符留在外面
             Some(p) => format!("{fmt} · {}", tr!("预设「{name}」", name = p)),
+            None => fmt,
+        };
+        let fmt = match &req.section {
+            Some(sec) => format!("{fmt} · {}", tr!("只下 {range}", range = sec.label())),
             None => fmt,
         };
         let from_sniff = req.from_sniff;
@@ -374,6 +384,7 @@ impl Core {
             path: None,
             asset_id: None,
             tmp: None,
+            section: req.section,
             req,
             meta: None,
         };
@@ -1110,8 +1121,32 @@ impl Core {
             .or_else(|| Some(PathBuf::from(&ctx.settings.save_dir)).filter(|p| !p.as_os_str().is_empty()))
             .unwrap_or_else(|| self.paths.dir_for_kind(kind_hint).to_path_buf());
         tokio::fs::create_dir_all(&out_dir).await?;
+        // 只下一段：知道视频多长时先核对，开始时间超过了长度就不下；结束时间超过了就下到最后
+        let section = match req.section {
+            Some(mut sec) if kind_hint != "image" => {
+                if let Some(d) = h.snapshot().meta.as_ref().and_then(|m| m.duration).filter(|d| *d > 0.0) {
+                    if sec.start >= d {
+                        return Err(anyhow!(tr!("开始时间 {start} 超过了视频的长度 {dur}", start = crate::util::clock(sec.start.max(1.0)), dur = crate::util::clock(d))));
+                    }
+                    if sec.end.is_some_and(|e| e >= d) {
+                        sec.end = None;
+                    }
+                }
+                Some(sec)
+            }
+            Some(_) => {
+                h.update(|j| j.warn(tr!("这是图片，没有时间段可选，整个下载")));
+                None
+            }
+            None => None,
+        };
         h.update(|j| {
             j.phase = Phase::Dl;
+            j.req.section = section;
+            j.section = section;
+            if let Some(sec) = &section {
+                j.log(tr!("只下 {range} 这一段", range = sec.label()));
+            }
             if let (Engine::Hls, Some(v)) = (j.eng, j.vars.get(j.v_idx)) {
                 j.fmt = format!("MP4 · {}", v.p);
             }
@@ -1199,6 +1234,11 @@ impl Core {
         let _ = tokio::fs::remove_file(&info_json).await;
         let mut path = out.path.clone();
 
+        // ---- 2.5 只下一段：直链和 M3U8 没法只下一段，整个下完以后截出这一段（同素材库的剪辑），只留片段 ----
+        if let (Some(sec), false) = (section, eng == Engine::YtDlp) {
+            path = self.cut_section(&h, &ctx.tools, &path, sec).await?;
+        }
+
         // ---- 3. 后处理：格式 ----
         // yt-dlp 只有在装不进 MP4、按原格式重下时才会 format_done = false（FIXES 第 16 项）：没选格式时默认就是 MP4，照样转
         let want = req.format.clone().or_else(|| (eng == Engine::YtDlp && !req.audio_only).then(|| "MP4".to_string())).filter(|f| f != "保持原格式");
@@ -1239,6 +1279,33 @@ impl Core {
 
         self.finish_done(&h, &path, asset_id, media.as_ref());
         Ok(())
+    }
+
+    /// 直链、M3U8 下完的整个文件：截出要的那一段，删掉整个文件，返回片段的路径。图片原样留着
+    async fn cut_section(&self, h: &JobHandle, tools: &Toolbox, full: &Path, sec: Section) -> Result<PathBuf> {
+        let info = crate::ffmpeg::probe(tools, full).await?;
+        let Some(d) = info.duration.filter(|d| *d > 0.0 && info.kind != "image") else {
+            h.update(|j| j.warn(tr!("这个文件不知道有多长，没法截一段，整个保存")));
+            return Ok(full.to_path_buf());
+        };
+        if sec.start >= d {
+            let _ = tokio::fs::remove_file(full).await;
+            return Err(anyhow!(tr!("开始时间 {start} 超过了视频的长度 {dur}", start = crate::util::clock(sec.start.max(1.0)), dur = crate::util::clock(d))));
+        }
+        h.update(|j| {
+            j.phase = Phase::Post;
+            j.merge = 0.0;
+            j.speed = 0.0;
+            j.log(tr!("下载完了整个文件，正在截出 {range} 这一段", range = sec.label()));
+        });
+        let o = crate::ffmpeg::TrimOpts { start: sec.start, end: sec.end.map_or(d, |e| e.min(d)), precise: sec.precise, ..Default::default() };
+        let h2 = h.clone();
+        let out = crate::ffmpeg::trim(tools, full, &o, None, vec![], move |p| {
+            h2.update(|j| j.merge = p * 100.0);
+        })
+        .await;
+        let _ = tokio::fs::remove_file(full).await;
+        out
     }
 
     /// 下载完（或者录完）的文件：核对下到的是不是媒体、是不是只有试看片段（FIXES 第 7、8、9 项），再入库，
@@ -1399,6 +1466,11 @@ impl Core {
         let size = tokio::fs::metadata(path).await.map(|m| m.len()).unwrap_or(0);
         let site = site_label(&job.url, job.req.page_url.as_deref(), meta.extractor.as_deref());
         let title = if job.untitled { path.file_stem().unwrap_or_default().to_string_lossy().to_string() } else { job.title.clone() };
+        // 只下了一段：素材库里的标题带上时间段，和整个下载的那一条分得开
+        let title = match (&job.section, job.untitled) {
+            (Some(sec), false) => format!("{title} {}", sec.label()),
+            _ => title,
+        };
         let a = NewAsset {
             kind,
             title,
@@ -1418,6 +1490,8 @@ impl Core {
             parent_id: None,
             // 录直播录下来的：插件、AI 助手按链接查「下载过没有」时不算（同一个直播链接下次录的是别的内容）
             live: job.rec.is_some(),
+            // 只下了一段：同样不算这个链接「下载过了」
+            clip: job.section.is_some(),
         };
         let id = self.lib.add(&a)?;
         // 素材库整理过、开着自动归类时，后台往已有的分类里放（不挡下载完成）
@@ -1453,6 +1527,7 @@ impl Core {
             thumb,
             // 直播录像转换、剪辑出来的也带着同一个来源链接：一样不算「下载过了」
             live: parent_asset.as_ref().is_some_and(|p| p.live),
+            clip: parent_asset.as_ref().is_some_and(|p| p.clip),
             tags: parent_asset.map(|p| p.tags).unwrap_or_default(),
             parent_id: parent,
         };
@@ -1830,7 +1905,8 @@ fn usable(p: &crate::ffmpeg::Probe) -> bool {
 /// 下完以后用实际时长核对：比网页上说的短很多，就是只给了试看、试听片段（读取时没认出来的，芒果 TV、网易云 VIP 这类）。
 /// 阈值：不到 60%、而且短了 30 秒以上（试看一般只有一两成；留余量给时长写得不准的）。直播回放、录直播、自己加了参数的不核对
 fn preview_after(job: &Job, p: &crate::ffmpeg::Probe) -> Option<crate::errors::Failure> {
-    if job.eng != Engine::YtDlp || job.req.record_live || job.req.raw_args.as_ref().is_some_and(|a| !a.is_empty()) {
+    // 只下一段的本来就短，不核对
+    if job.eng != Engine::YtDlp || job.req.record_live || job.req.section.is_some() || job.req.raw_args.as_ref().is_some_and(|a| !a.is_empty()) {
         return None;
     }
     let meta = job.meta.as_ref()?;
@@ -2013,7 +2089,7 @@ mod tests {
         assert!(usable(&Probe { kind: "audio".into(), has_audio: true, duration: Some(30.0), ..Default::default() }));
         assert_eq!(not_media("x").code, crate::errors::ErrorCode::NoMedia);
         // mgtv-55e8de：网页说 80 分钟，下到的只有 5 分钟
-        let mut j = Job { id: 1, title: "我家那闺女2026".into(), src: String::new(), url: "https://www.mgtv.com/b/899395/24812225.html".into(), plat: None, eng: Engine::YtDlp, fmt: String::new(), dur: String::new(), thumb: None, audio: false, size: 0.0, got: 0.0, speed: 0.0, state: JobState::Run, phase: Phase::Dl, pri: 0, boost: false, err: None, fail: None, choose: false, entries: vec![], playlist: None, retry_at: None, auto_retries: 0, probe_args: vec![], needs_login: false, live: false, rec: None, when: None, untitled: false, probe_at: None, from: None, done_at: None, log: vec![], segs: vec![], tries: vec![], vars: vec![], v_idx: 0, pick_until: None, merge: 0.0, path: None, asset_id: None, tmp: None, req: AddRequest::default(), meta: Some(crate::engine::MediaInfo { duration: Some(4849.0), ..Default::default() }) };
+        let mut j = Job { id: 1, title: "我家那闺女2026".into(), src: String::new(), url: "https://www.mgtv.com/b/899395/24812225.html".into(), plat: None, eng: Engine::YtDlp, fmt: String::new(), dur: String::new(), thumb: None, audio: false, size: 0.0, got: 0.0, speed: 0.0, state: JobState::Run, phase: Phase::Dl, pri: 0, boost: false, err: None, fail: None, choose: false, entries: vec![], playlist: None, retry_at: None, auto_retries: 0, probe_args: vec![], needs_login: false, live: false, rec: None, when: None, untitled: false, probe_at: None, from: None, done_at: None, log: vec![], segs: vec![], tries: vec![], vars: vec![], v_idx: 0, pick_until: None, merge: 0.0, path: None, asset_id: None, tmp: None, section: None, req: AddRequest::default(), meta: Some(crate::engine::MediaInfo { duration: Some(4849.0), ..Default::default() }) };
         let got = Probe { kind: "video".into(), width: Some(1280), height: Some(720), duration: Some(300.0), ..Default::default() };
         let f = preview_after(&j, &got).unwrap();
         assert_eq!((f.code, f.message.as_str()), (crate::errors::ErrorCode::NeedLogin, "这是会员内容，没登录只能下到 5 分钟的试看片段，完整版要登录开了会员的芒果TV 账号"));

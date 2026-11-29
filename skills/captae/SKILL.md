@@ -34,6 +34,9 @@ The user can turn off AI access in Captae, or turn off individual tools. Tools t
 - Check before downloading. The video the user means may already be in the library, so try `library_query` first, and only `download` if it isn't there.
 - When you want to know what a video says, use `share_video`. Don't just download it and tell the user “downloaded”.
 - For large downloads, or several at once, pass `wait: false`. Once you have the job id you can reply to the user, and they can follow the progress in the Captae window.
+- When the user only wants part of a video (“just 1:20 to 3:45”), pass `start` and `end` to `download` (seconds or times like `"1:20"`; leave out `end` to go to the end). Web pages download only that part; direct links and m3u8 are downloaded whole and then cut, keeping only the part.
+  By default it cuts at keyframes, so the part may start a little early; pass `precise: true` for a frame-accurate cut (slower). The result has `section` with the `start` and `end` in seconds. A part downloaded this way doesn't count as the whole video: `library_query` still lists it, but don't treat it as the full video.
+  For a video that's already in the library, use `trim` instead of downloading again.
 - Describe paths to the user in plain words, for example “saved to Movies › Captae”, unless they ask for the full path.
 - Don't decide to delete or overwrite files for the user. Captae doesn't offer a delete tool, and in normal mode it never overwrites existing files.
 

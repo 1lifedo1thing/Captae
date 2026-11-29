@@ -248,5 +248,19 @@
   "文字已写进素材库": "Text added to the library",
   "没能打开": "Couldn't open it",
   "字幕没下成": "Couldn't download the subtitles",
-  "从列表里去掉": "Remove from list"
+  "从列表里去掉": "Remove from list",
+  "改要下的那一段…": "Change the part to download…",
+  "只下一段…": "Download only part…",
+  "只下 {range}": "Only {range}",
+  "写成 1:23 或秒数": "Use 1:23 or seconds",
+  "写成 4:56 或秒数": "Use 4:56 or seconds",
+  "要晚于开始时间": "Must be after the start",
+  "只下一段": "Download only part",
+  "网页视频只下这一段；直链和 M3U8 先整个下完，再截出这一段": "Videos on web pages download just this part. Direct links and M3U8 are downloaded whole, then cut.",
+  "开始§时间段": "Start",
+  "结束§时间段": "End",
+  "结尾": "To the end",
+  "精确到帧，要重新编码，慢一些；不开时按关键帧切，开头可能早一点": "Frame-accurate, but it re-encodes and takes longer. When off, it cuts at keyframes and may start a little early",
+  "改回整个下载": "Download the whole video",
+  "{start}–结尾": "{start}–end"
 }
