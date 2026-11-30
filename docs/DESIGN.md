@@ -389,6 +389,14 @@ AI 助手不用 Captae 里填的模型：它自己就是模型，可以用 `libr
 AI 访问关掉时 `tools/list` 返回空列表，单独关掉的工具不出现；设置变化时发 `notifications/tools/list_changed`。每个 MCP 进程把客户端名称和心跳写进 `<数据目录>/mcp_clients/`，
 AI 助手页据此显示「已连接 · Claude Desktop · 2 分钟前用过」。工具名只用小写字母和下划线，界面上显示成 `captae.library.query` 这种样子。
 
+- **提示词模板和资源**（`mcp_prompts.rs`，2026-11-30，参考 sdown 的「拉片角色」）：sdown 是自己去调本机的 claude / codex 跑拉片（花用户的订阅额度、权限放得很开）；这里反过来，
+  Captae 只给模板，用户自己的 AI 来跑，Captae 不花额度。`prompts/list` 4 个：`analyze_shots`（镜头和画面）、`structure`（结构）、`key_points`（要点和金句）、`find_clips`（能剪出来的片段，多一个 `goal`）；
+  参数 `asset_id` 或 `url`，正文让 AI 先调 `share_video`、`get_cues`，只问看图、读字幕答得出来的（不问配乐、剪辑节奏这类它只能编的），时间要对齐字幕句子，用户的语言回答。只写英文。
+  资源：`captae://share/<目录>/context.md`、`transcript.srt`（数据目录 `shares/` 下最近 20 次「发给 AI」的材料）。目录名在地址里按百分号编码（有空格、中文、`#`），
+  读的时候解码以后要和 `shares` 下真有的一个目录完全一样（不拼路径猜：Windows 上「C:」只算一段），文件只认这两个、而且是普通文件（符号链接、管道不读），超过 4 MB 不读；找不到回 -32002。
+  模板 `captae://asset/{asset_id}/cues`，读的时候走 `get_cues` 工具（单独关掉了就读不了，调用记录里有）。AI 访问关掉时都是空的；关掉 `share_video` 时没有模板和材料，关掉 `get_cues` 时没有逐句字幕的模板、
+  模板正文也不让 AI 调它（用 share_video 文字稿里的时间），关掉 `trim` 时「能剪出来的片段」只问用户要哪几段。
+  `initialize` 的 capabilities 多了 `prompts`、`resources`（listChanged）：工具开关变了发 tools 的 list_changed 时，prompts、resources 的也一起发。
 - `download` 失败返回 `{"error": "DOWNLOAD_FAILED", "message", "code", "raw", "action", "next", "startsAt"?}`，AI 能据此告诉用户下一步。遇到列表、没给 `items` 时返回 `status: "choose"` 和 `entries`，
   AI 用同一个链接加 `items` 再调一次；`record_live: true` 从现在开始录直播；`start` / `end` / `precise` 只下一段（4.9）。
 - 基础模式下 AI 只能用这些参数，Captae 自己决定编码细节；高级模式打开后才接受 `ytdlp_args`、`aria2_args`、`ffmpeg_args`、`overwrite`。用户可以整体关掉 AI 访问，也可以单独关某个工具。

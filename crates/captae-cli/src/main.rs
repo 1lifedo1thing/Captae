@@ -66,6 +66,9 @@ impl Backend for Remote {
     fn settings(&self) -> Settings {
         Settings::load(&self.1.settings())
     }
+    fn paths(&self) -> Option<Paths> {
+        Some(self.1.clone())
+    }
 }
 
 struct Local(Core);
@@ -77,6 +80,9 @@ impl Backend for Local {
     fn settings(&self) -> Settings {
         self.0.reload_settings();
         self.0.settings()
+    }
+    fn paths(&self) -> Option<Paths> {
+        Some(self.0.paths.clone())
     }
 }
 
@@ -99,6 +105,9 @@ impl Backend for Auto {
     }
     fn settings(&self) -> Settings {
         Settings::load(&self.paths.settings())
+    }
+    fn paths(&self) -> Option<Paths> {
+        Some(self.paths.clone())
     }
 }
 

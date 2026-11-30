@@ -31,6 +31,11 @@ The user can turn off AI access in Captae, or turn off individual tools. Tools t
 
 `convert`, `trim` and `subtitle` name their results automatically and put them next to the original file (or in `output_dir`), adding “(2)” when the name is taken. To choose the file name, pass the full path in `output` (the extension must match the result; if you leave it out, it's added for you). If the file in `output` already exists, the call fails with `OUTPUT_EXISTS` and nothing is overwritten.
 
+## Prompts and resources
+
+Captae also offers a few MCP prompts for studying a video: `analyze_shots` (how it is shot), `structure` (its parts, with times), `key_points` (points and word-for-word quotes) and `find_clips` (moments that work as short clips, ready for `trim`). Each takes an `asset_id` or a `url`. They tell you to call `share_video` and `get_cues` first; only describe what the frames and subtitles show.
+Resources: `captae://share/<folder>/context.md` and `transcript.srt` are the materials from recent `share_video` calls; `captae://asset/{asset_id}/cues` is the same as `get_cues`.
+
 ## How to work
 
 - Check before downloading. The video the user means may already be in the library, so try `library_query` first, and only `download` if it isn't there.
