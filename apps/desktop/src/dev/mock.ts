@@ -1036,6 +1036,10 @@ export function createMock() {
     },
     copy_text: () => undefined,
     reveal: () => undefined,
+    // 拖进窗口、复制文件（shell/DropZone.tsx、library/act.ts）：演示里不真的读文件、写剪贴板
+    library_import: ({ paths }) => ({ added: [], existed: [], skipped: (paths as string[]).length }),
+    copy_files: ({ ids }) => (ids as number[]).length,
+    drag_link: () => null,
     open_url: () => undefined,
     open_path: () => undefined,
     site_open: () => "http://127.0.0.1:50000/__captae/enter?t=0&to=%2F",

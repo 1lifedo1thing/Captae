@@ -491,5 +491,17 @@
     "other": "Alle {n} Einträge anzeigen"
   },
   "进度在素材卡片上，好了以后放在原素材下面": "Der Fortschritt steht auf der Karte des Eintrags. Danach liegt der Clip unter dem Original",
-  "剪好了": "Clip ist fertig"
+  "剪好了": "Clip ist fertig",
+  "复制文件": "Dateien kopieren",
+  "粘贴到剪辑软件或访达里": "In ein Schnittprogramm oder den Finder einsetzen",
+  "粘贴到剪辑软件或文件资源管理器里": "In ein Schnittprogramm oder den Datei-Explorer einfügen",
+  "粘贴到剪辑软件或文件管理器里": "In ein Schnittprogramm oder den Dateimanager einfügen",
+  "复制了{n}个文件": {
+    "one": "{n} Datei kopiert",
+    "other": "{n} Dateien kopiert"
+  },
+  "文件已复制": "Datei kopiert",
+  "可以粘贴到剪辑软件或文件管理器里": "Du kannst es in ein Schnittprogramm oder den Dateimanager einfügen",
+  "可以粘贴到访达或剪辑软件里": "Du kannst es in den Finder oder ein Schnittprogramm einsetzen",
+  "可以粘贴到文件资源管理器或剪辑软件里": "Du kannst es in den Datei-Explorer oder ein Schnittprogramm einfügen"
 }

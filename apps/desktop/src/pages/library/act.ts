@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { joinList, N_, t, type Key } from "@/i18n";
 import { copyText, errText, invoke, openUrl, reveal } from "@/lib/bridge";
-import { REVEAL, TRASH } from "@/lib/os";
+import { COPIED_FILES_TIP, REVEAL, TRASH } from "@/lib/os";
 import { notify } from "@/lib/notify";
 import { go } from "@/lib/route";
 import { addJob, getState, onEvent, useApp } from "@/lib/store";
@@ -230,6 +230,14 @@ export function copyLink(a: Asset) {
 export function openSource(a: Asset) {
   const u = sourceUrl(a);
   if (u) openUrl(u).catch((e) => notify(t("打不开网页"), errText(e)));
+}
+/** 复制文件本身（剪贴板里是文件，像在访达里 ⌘C）：粘贴到剪映、Final Cut、访达、微信里。后端 copy_files 用 clipboard-rs 写文件列表 */
+export function copyFiles(L: Asset[]) {
+  const ok = L.filter((a) => a.exists);
+  if (!ok.length) return;
+  invoke<number>("copy_files", { ids: ok.map((a) => a.id) })
+    .then((n) => notify(n > 1 ? t("复制了{n}个文件", { n }) : t("文件已复制"), t(COPIED_FILES_TIP)))
+    .catch((e) => notify(t("没有复制"), errText(e)));
 }
 export function copyPath(a: Asset) {
   copyText(a.path)

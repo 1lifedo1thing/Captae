@@ -203,5 +203,29 @@
   "这一版有什么新内容": "Novedades de esta versión",
   "从 {from} 到 {to} 的新内容": "Novedades de {from} a {to}",
   "在网页上看完整说明": "Notas completas en la web",
-  "好的": "Vale"
+  "好的": "Vale",
+  "松手放进素材库": "Suelta para añadir a la biblioteca",
+  "松手开始下载": "Suelta para descargar",
+  "视频、声音和图片；文件留在原来的位置": "Vídeos, audio e imágenes. Los archivos se quedan donde están",
+  "放进素材库{n}个": {
+    "one": "Se añadió {n} elemento a la biblioteca",
+    "other": "Se añadieron {n} elementos a la biblioteca"
+  },
+  "{n}个已经在素材库里了": {
+    "one": "{n} ya estaba en la biblioteca",
+    "other": "{n} ya estaban en la biblioteca"
+  },
+  "{n}个不是视频、声音或图片，跳过了": {
+    "one": "Se omitió {n} que no es vídeo, audio ni imagen",
+    "other": "Se omitieron {n} que no son vídeos, audio ni imágenes"
+  },
+  "已经在素材库里了": "Ya está en la biblioteca",
+  "没有放进素材库": "No se añadió nada a la biblioteca",
+  "正在放进素材库": "Añadiendo a la biblioteca",
+  "{n}个文件夹打不开": {
+    "one": "No se pudo abrir {n} carpeta",
+    "other": "No se pudieron abrir {n} carpetas"
+  },
+  "一次最多放 500 个，剩下的再拖一次": "Hasta 500 a la vez. Suelta de nuevo para el resto",
+  "拖进来的东西里没有视频、声音或图片": "Lo que soltaste no tiene vídeos, audio ni imágenes"
 }

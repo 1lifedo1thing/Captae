@@ -368,5 +368,6 @@
   "没有选句子": "No lines selected",
   "找不到这个素材，可能已经从素材库里移除了": "Can't find this item. It may have been removed from the library",
   "「{title}」的文件已经不在了": "The file for “{title}” is no longer there",
-  "拼成一段只支持视频；声音可以一句一句剪": "Only videos can be joined. Audio can be cut one line at a time"
+  "拼成一段只支持视频；声音可以一句一句剪": "Only videos can be joined. Audio can be cut one line at a time",
+  "找不到 ffprobe，没法读文件信息。重新安装 Captae 可以修好": "Can't find ffprobe, so file details can't be read. Reinstalling Captae should fix this"
 }

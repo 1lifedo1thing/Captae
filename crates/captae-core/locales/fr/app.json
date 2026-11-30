@@ -210,5 +210,6 @@
     "one": "Assembler en un clip ({n} ligne)",
     "other": "Assembler en un clip ({n} lignes)"
   },
-  "剪出这一句": "Découper cette ligne"
+  "剪出这一句": "Découper cette ligne",
+  "文件已经不在了": "Fichier introuvable"
 }

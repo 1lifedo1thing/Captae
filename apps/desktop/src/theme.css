@@ -2897,3 +2897,75 @@ button {
   color: var(--ink-3);
   font-weight: 400;
 }
+
+/* ---------------- 拖进窗口（shell/DropZone.tsx） ----------------
+ * 整个窗口蒙一层浅色（不压黑、不模糊），中间一张玻璃卡片（浮在内容上的东西才用玻璃）。
+ * MOTION.md 第 3 节 n：进 150ms ease-out-quint（卡片 .98 起，keyframes），拖走、松手时 120ms 淡出（transition，中途拖回来能接上）；减少动效时只淡入淡出 */
+.cp-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: rgba(247, 247, 247, 0.55);
+  pointer-events: none;
+  animation: cp-drop-in 150ms var(--ease-out-quint);
+  transition: opacity 120ms var(--ease-out-quint);
+}
+.cp-drop[data-out] {
+  opacity: 0;
+}
+.cp-drop-card {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  min-width: 300px;
+  max-width: 420px;
+  padding: 26px 32px 24px;
+  border-radius: var(--r-2xl);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-edge), var(--glass-shadow);
+  text-align: center;
+  animation: cp-drop-card 150ms var(--ease-out-quint);
+}
+.cp-drop-card .ico {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  background: var(--well);
+  color: var(--ink-2);
+}
+.cp-drop-card b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.cp-drop-card span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+@keyframes cp-drop-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes cp-drop-card {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-drop-card {
+    animation-name: cp-drop-in;
+  }
+}

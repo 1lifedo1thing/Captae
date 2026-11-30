@@ -194,5 +194,29 @@
   "这一版有什么新内容": "What's new in this version",
   "从 {from} 到 {to} 的新内容": "What's new from {from} to {to}",
   "在网页上看完整说明": "Full notes on the web",
-  "好的": "OK"
+  "好的": "OK",
+  "松手放进素材库": "Drop to add to your library",
+  "松手开始下载": "Drop to download",
+  "视频、声音和图片；文件留在原来的位置": "Videos, audio, and images. Files stay where they are",
+  "放进素材库{n}个": {
+    "one": "Added {n} item to your library",
+    "other": "Added {n} items to your library"
+  },
+  "{n}个已经在素材库里了": {
+    "one": "{n} was already in your library",
+    "other": "{n} were already in your library"
+  },
+  "{n}个不是视频、声音或图片，跳过了": {
+    "one": "Skipped {n} that isn't a video, audio, or image",
+    "other": "Skipped {n} that aren't videos, audio, or images"
+  },
+  "已经在素材库里了": "Already in your library",
+  "没有放进素材库": "Nothing added to your library",
+  "正在放进素材库": "Adding to your library",
+  "{n}个文件夹打不开": {
+    "one": "Couldn't open {n} folder",
+    "other": "Couldn't open {n} folders"
+  },
+  "一次最多放 500 个，剩下的再拖一次": "Up to 500 at a time. Drop again for the rest",
+  "拖进来的东西里没有视频、声音或图片": "There are no videos, audio, or images in what you dropped"
 }

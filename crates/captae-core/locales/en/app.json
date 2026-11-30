@@ -210,5 +210,6 @@
     "one": "Join into one clip ({n} line)",
     "other": "Join into one clip ({n} lines)"
   },
-  "剪出这一句": "Cut out this line"
+  "剪出这一句": "Cut out this line",
+  "文件已经不在了": "File is missing"
 }

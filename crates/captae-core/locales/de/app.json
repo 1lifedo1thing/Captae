@@ -210,5 +210,6 @@
     "one": "Zu einem Clip zusammenfügen ({n} Zeile)",
     "other": "Zu einem Clip zusammenfügen ({n} Zeilen)"
   },
-  "剪出这一句": "Diese Zeile ausschneiden"
+  "剪出这一句": "Diese Zeile ausschneiden",
+  "文件已经不在了": "Datei fehlt"
 }

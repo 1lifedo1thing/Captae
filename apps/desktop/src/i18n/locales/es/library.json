@@ -494,5 +494,17 @@
     "other": "Mostrar los {n} elementos"
   },
   "进度在素材卡片上，好了以后放在原素材下面": "El progreso aparece en la tarjeta del elemento. Cuando termine, irá debajo del original",
-  "剪好了": "El clip está listo"
+  "剪好了": "El clip está listo",
+  "复制文件": "Copiar archivos",
+  "粘贴到剪辑软件或访达里": "Pégalos en un editor de vídeo o en el Finder",
+  "粘贴到剪辑软件或文件资源管理器里": "Pégalos en un editor de vídeo o en el Explorador de archivos",
+  "粘贴到剪辑软件或文件管理器里": "Pégalos en un editor de vídeo o en el gestor de archivos",
+  "复制了{n}个文件": {
+    "one": "Se copió {n} archivo",
+    "other": "Se copiaron {n} archivos"
+  },
+  "文件已复制": "Archivo copiado",
+  "可以粘贴到剪辑软件或文件管理器里": "Puedes pegarlo en un editor de vídeo o en el gestor de archivos",
+  "可以粘贴到访达或剪辑软件里": "Puedes pegarlo en el Finder o en un editor de vídeo",
+  "可以粘贴到文件资源管理器或剪辑软件里": "Puedes pegarlo en el Explorador de archivos o en un editor de vídeo"
 }

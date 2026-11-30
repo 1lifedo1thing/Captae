@@ -210,5 +210,6 @@
     "one": "Unir en un clip ({n} línea)",
     "other": "Unir en un clip ({n} líneas)"
   },
-  "剪出这一句": "Recortar esta línea"
+  "剪出这一句": "Recortar esta línea",
+  "文件已经不在了": "El archivo ya no está"
 }

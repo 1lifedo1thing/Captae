@@ -368,5 +368,6 @@
   "没有选句子": "No hay líneas seleccionadas",
   "找不到这个素材，可能已经从素材库里移除了": "No se encuentra este elemento. Puede que se haya quitado de la biblioteca",
   "「{title}」的文件已经不在了": "El archivo de “{title}” ya no está",
-  "拼成一段只支持视频；声音可以一句一句剪": "Solo se pueden unir vídeos. El audio se puede recortar línea a línea"
+  "拼成一段只支持视频；声音可以一句一句剪": "Solo se pueden unir vídeos. El audio se puede recortar línea a línea",
+  "找不到 ffprobe，没法读文件信息。重新安装 Captae 可以修好": "No se encuentra ffprobe, así que no se puede leer la información del archivo. Reinstalar Captae debería arreglarlo"
 }

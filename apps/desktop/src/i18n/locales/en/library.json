@@ -491,5 +491,17 @@
     "other": "Show all {n} items"
   },
   "进度在素材卡片上，好了以后放在原素材下面": "Progress shows on the item's card. It goes under the original when it's done",
-  "剪好了": "Clip is ready"
+  "剪好了": "Clip is ready",
+  "复制文件": "Copy files",
+  "粘贴到剪辑软件或访达里": "Paste into a video editor or Finder",
+  "粘贴到剪辑软件或文件资源管理器里": "Paste into a video editor or File Explorer",
+  "粘贴到剪辑软件或文件管理器里": "Paste into a video editor or your file manager",
+  "复制了{n}个文件": {
+    "one": "Copied {n} file",
+    "other": "Copied {n} files"
+  },
+  "文件已复制": "File copied",
+  "可以粘贴到剪辑软件或文件管理器里": "You can paste it into a video editor or your file manager",
+  "可以粘贴到访达或剪辑软件里": "You can paste it into Finder or a video editor",
+  "可以粘贴到文件资源管理器或剪辑软件里": "You can paste it into File Explorer or a video editor"
 }

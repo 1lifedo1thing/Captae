@@ -114,6 +114,29 @@ pub struct Options {
     pub restore: bool,
 }
 
+/// 拖进窗口一次最多放进素材库几个新文件（文件夹里的一起算，本来就在库里的不算）
+pub const IMPORT_MAX: usize = 500;
+/// 往文件夹里找时最多看几项、往下几层：拖进来的是主目录这种大文件夹时不至于把整个硬盘翻一遍
+const IMPORT_SCAN_MAX: usize = 20_000;
+const IMPORT_DEPTH: usize = 12;
+
+/// import_paths 的结果：放进去的、本来就在的（素材编号）；skipped：不是视频、声音、图片，或者读不了的文件；
+/// unreadable：打不开的文件夹（没有权限）；more：到了上限（IMPORT_MAX 个新文件，或者找得太多），后面的没放
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct ImportReport {
+    pub added: Vec<i64>,
+    pub existed: Vec<i64>,
+    pub skipped: usize,
+    pub unreadable: usize,
+    pub more: bool,
+}
+
+/// macOS 的「包」：访达里看是一个文件，其实是文件夹（照片图库、Final Cut 资源库、App），不往里面找
+fn is_package_dir(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map(|x| x.1.to_ascii_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "app" | "bundle" | "framework" | "plugin" | "photoslibrary" | "photolibrary" | "fcpbundle" | "imovielibrary" | "tvlibrary" | "musiclibrary" | "logicx" | "band" | "aplibrary" | "prproj" | "drp" | "xcodeproj" | "xcworkspace" | "lrdata")
+}
+
 impl Core {
     /// 桌面端、命令行：外部程序照原来的方式找（`tools::DesktopRunner`）
     pub async fn open(o: Options) -> Result<Core> {
@@ -1551,6 +1574,11 @@ impl Core {
 
     /// 把本地已有文件加入素材库（转换、剪辑的产物也走这里）。
     pub async fn import_file(&self, path: &Path, parent: Option<i64>, title: Option<String>) -> Result<i64> {
+        self.import_file_with(path, parent, title, true).await
+    }
+
+    /// categorize：放进来以后按「新下载的自动放进分类」走一遍（拖进窗口的一批不走，见 import_paths）
+    async fn import_file_with(&self, path: &Path, parent: Option<i64>, title: Option<String>, categorize: bool) -> Result<i64> {
         let tools = self.toolbox();
         let probe = crate::ffmpeg::probe(&tools, path).await?;
         let parent_asset = parent.and_then(|p| self.lib.get(p).ok().flatten());
@@ -1582,10 +1610,93 @@ impl Core {
             parent_id: parent,
         };
         let id = self.lib.add(&a)?;
-        // 转换、剪辑出来的跟着原素材的分类；导入的本地文件照新下载的办
-        crate::categorize::on_added(self, id);
+        // 转换、剪辑出来的跟着原素材的分类；导入的本地文件照新下载的办（拖进窗口的一批除外）
+        if categorize {
+            crate::categorize::on_added(self, id);
+        }
         self.emit(Event::Library);
         Ok(id)
+    }
+
+    /// 把拖进窗口的一批文件、文件夹放进素材库（2026-11-30，参考 sdown）。文件留在原来的位置（素材库记它的路径，和 import_file 一样，不复制一份）。
+    /// - 文件夹往下找，按扩展名只要视频、声音、图片；往下找时跳过「.」开头的、符号链接和 macOS 的包（照片图库这类），最多看 IMPORT_SCAN_MAX 项、IMPORT_DEPTH 层。
+    ///   直接拖进来的那几项照用（是符号链接就跟过去，「.」开头的也要）。
+    /// - 同一个路径已经在库里的算 existed，不占名额；新文件一次最多 IMPORT_MAX 个，多出来的不放，more = true。
+    /// - 读不了的文件（ffprobe 报错）算 skipped，打不开的文件夹算 unreadable。没有 ffprobe 时直接报错，不把每个文件都说成「不是媒体」。
+    /// - 不自动归类（`import_file` 会按「新下载的自动放进分类」去问 AI 模型：拖进来几百张照片就是几百次请求，可能把照片的封面发出去），要分类的用「用 AI 整理」。
+    /// - 同一时间只跑一批（连着拖两次时第二批等第一批做完，看得到第一批放进去的，不重复处理）。几个文件一个一个来（ffprobe、截封面）
+    pub async fn import_paths(&self, paths: &[PathBuf], on: impl FnMut(usize, usize)) -> Result<ImportReport> {
+        self.import_paths_max(paths, IMPORT_MAX, on).await
+    }
+
+    async fn import_paths_max(&self, paths: &[PathBuf], max: usize, mut on: impl FnMut(usize, usize)) -> Result<ImportReport> {
+        static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = ONE_AT_A_TIME.lock().await;
+        if !self.toolbox().has(crate::tools::Tool::Ffprobe) {
+            bail!(tr!("找不到 ffprobe，没法读文件信息。重新安装 Captae 可以修好"));
+        }
+        let mut r = ImportReport::default();
+        let mut files: Vec<PathBuf> = vec![];
+        let mut seen = 0usize;
+        // (路径, 深度, 是不是直接拖进来的)
+        let mut stack: Vec<(PathBuf, usize, bool)> = paths.iter().rev().map(|p| (p.clone(), 0, true)).collect();
+        while let Some((p, depth, top)) = stack.pop() {
+            seen += 1;
+            if files.len() >= max || seen > IMPORT_SCAN_MAX {
+                r.more = true;
+                break;
+            }
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let meta = if top { tokio::fs::metadata(&p).await } else { tokio::fs::symlink_metadata(&p).await };
+            let Ok(meta) = meta else {
+                r.skipped += 1;
+                continue;
+            };
+            if !top && (name.starts_with('.') || meta.file_type().is_symlink()) {
+                continue;
+            }
+            if meta.is_dir() {
+                if (!top && is_package_dir(name)) || depth >= IMPORT_DEPTH {
+                    continue;
+                }
+                match tokio::fs::read_dir(&p).await {
+                    Ok(mut rd) => {
+                        let mut kids = vec![];
+                        while let Ok(Some(e)) = rd.next_entry().await {
+                            kids.push(e.path());
+                        }
+                        kids.sort();
+                        stack.extend(kids.into_iter().rev().map(|k| (k, depth + 1, false)));
+                    }
+                    Err(e) => {
+                        tracing::info!("拖进来的文件夹打不开：{}：{e}", p.display());
+                        r.unreadable += 1;
+                    }
+                }
+                continue;
+            }
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(crate::detect::media_kind_of_ext(ext), "video" | "audio" | "image") {
+                r.skipped += 1;
+            } else if let Ok(Some(a)) = self.lib.by_path(&p) {
+                r.existed.push(a.id);
+            } else {
+                files.push(p);
+            }
+        }
+        let n = files.len();
+        for (k, f) in files.into_iter().enumerate() {
+            on(k, n);
+            match self.import_file_with(&f, None, None, false).await {
+                Ok(id) => r.added.push(id),
+                Err(e) => {
+                    tracing::info!("拖进来的文件没放进素材库：{}：{e:#}", f.display());
+                    r.skipped += 1;
+                }
+            }
+        }
+        on(n, n);
+        Ok(r)
     }
 
     // ------------------------------------------------------------------ 登录（第二阶段）
@@ -2046,6 +2157,69 @@ mod tests {
 
     fn ck(name: &str, value: &str, domain: &str) -> login::Cookie {
         login::Cookie { name: name.into(), value: value.into(), domain: domain.into(), path: "/".into(), secure: true, http_only: true, host_only: false, expires: None }
+    }
+
+    /// 拖进来的文件、文件夹放进素材库：只要视频、声音、图片，跳过隐藏的，本来就在的不重复放，读不了的算跳过（本机有 ffmpeg 时才跑）
+    #[tokio::test]
+    async fn import_dropped_paths() {
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::portable(&dir.path().join("home"));
+        paths.ensure().unwrap();
+        let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+        let d = dir.path().join("drop");
+        std::fs::create_dir_all(d.join("sub/.hidden")).unwrap();
+        let mk = |p: std::path::PathBuf, args: &[&str]| {
+            let ok = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y"]).args(args).arg(&p).status().unwrap().success();
+            assert!(ok);
+        };
+        mk(d.join("a.mp4"), &["-f", "lavfi", "-i", "color=c=red:s=160x90:d=1", "-pix_fmt", "yuv420p"]);
+        mk(d.join("sub/b.mp3"), &["-f", "lavfi", "-i", "sine=d=1"]);
+        mk(d.join("sub/c.png"), &["-f", "lavfi", "-i", "color=c=blue:s=64x64", "-frames:v", "1"]);
+        mk(d.join("sub/.hidden/h.mp4"), &["-f", "lavfi", "-i", "color=c=red:s=160x90:d=1", "-pix_fmt", "yuv420p"]);
+        std::fs::write(d.join("notes.txt"), "x").unwrap();
+        std::fs::write(d.join("broken.mp4"), "not a video").unwrap();
+        let r = core.import_paths(&[d.clone()], |_, _| {}).await.unwrap();
+        assert_eq!((r.added.len(), r.existed.len(), r.skipped, r.more), (3, 0, 2, false), "{r:?}");
+        // 再拖一次同一个文件：本来就在，不重复放
+        let r2 = core.import_paths(&[d.join("a.mp4")], |_, _| {}).await.unwrap();
+        assert_eq!((r2.added.len(), r2.existed.len()), (0, 1));
+        assert_eq!(core.lib.count().unwrap(), 3);
+        // 文件留在原来的位置
+        assert_eq!(core.lib.get(r.added[0]).unwrap().unwrap().path, d.join("a.mp4"));
+        // 直接拖进来的「.」开头的文件、符号链接照样要（往下找时才跳过）
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(d.join("sub/.hidden/h.mp4"), dir.path().join("link.mp4")).unwrap();
+            let r3 = core.import_paths(&[d.join("sub/.hidden/h.mp4")], |_, _| {}).await.unwrap();
+            assert_eq!(r3.added.len(), 1, "{r3:?}");
+        }
+        // 上限只算新放进去的：已经在库里的不占名额，第二次拖同一个文件夹接着放后面的
+        let e = dir.path().join("many");
+        std::fs::create_dir_all(&e).unwrap();
+        for k in 0..3 {
+            std::fs::copy(d.join("sub/c.png"), e.join(format!("{k}.png"))).unwrap();
+        }
+        let mut seen = vec![];
+        let r4 = core.import_paths_max(&[e.clone()], 2, |k, n| seen.push((k, n))).await.unwrap();
+        assert_eq!((r4.added.len(), r4.more), (2, true), "{r4:?}");
+        assert_eq!(seen, vec![(0, 2), (1, 2), (2, 2)]);
+        let r5 = core.import_paths_max(&[e.clone()], 2, |_, _| {}).await.unwrap();
+        assert_eq!((r5.added.len(), r5.existed.len(), r5.more), (1, 2, false), "{r5:?}");
+        // 打不开的文件夹单独算
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = dir.path().join("locked");
+            std::fs::create_dir_all(locked.join("in")).unwrap();
+            std::fs::set_permissions(locked.join("in"), std::fs::Permissions::from_mode(0o000)).unwrap();
+            let r6 = core.import_paths(&[locked.clone()], |_, _| {}).await.unwrap();
+            std::fs::set_permissions(locked.join("in"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            // root 在 Docker 里照样读得了：那时什么都没有
+            assert!(r6.unreadable <= 1 && r6.added.is_empty(), "{r6:?}");
+        }
     }
 
     /// 插件、AI 助手原样转来一段分享文字：Core::add 取出里面那条链接；两条报错

@@ -19,6 +19,7 @@ import { SettingsDialog } from "@/dialogs/Settings";
 import { OnboardingHost } from "@/dialogs/Onboarding";
 import { getDialog, openDialog, subscribeDialog } from "./actions";
 import { AppUpdateHost } from "./AppUpdate";
+import { DropZone, useDrop } from "./DropZone";
 import { Sidebar, WindowDots } from "./Sidebar";
 import { TitleBar } from "./WindowControls";
 
@@ -33,6 +34,7 @@ export function Window() {
   const [sideOff, setSideOff] = useState(() => getPref("sideOff", false));
   const [narrow, setNarrow] = useState(narrowQuery.matches);
   const [sideOpen, setSideOpen] = useState(false); // 窄窗口时侧栏盖在上面
+  const drag = useDrop(); // 拖文件、链接进窗口（DropZone.tsx）
 
   useEffect(() => {
     const f = () => setNarrow(narrowQuery.matches);
@@ -140,6 +142,7 @@ export function Window() {
       <SettingsDialog open={dialog === "settings"} onClose={() => openDialog(null)} />
       <OnboardingHost open={dialog === "onboarding"} onClose={() => openDialog(null)} />
       <AppUpdateHost />
+      <DropZone drag={drag} />
       <ToastLayer offset={dockBelow ? 132 : 24} />
     </>
   );

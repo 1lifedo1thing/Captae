@@ -194,5 +194,29 @@
   "这一版有什么新内容": "Neu in dieser Version",
   "从 {from} 到 {to} 的新内容": "Neu von {from} bis {to}",
   "在网页上看完整说明": "Alle Hinweise im Web",
-  "好的": "OK"
+  "好的": "OK",
+  "松手放进素材库": "Loslassen, um zur Mediathek hinzuzufügen",
+  "松手开始下载": "Loslassen zum Herunterladen",
+  "视频、声音和图片；文件留在原来的位置": "Videos, Audio und Bilder. Die Dateien bleiben, wo sie sind",
+  "放进素材库{n}个": {
+    "one": "{n} Eintrag zur Mediathek hinzugefügt",
+    "other": "{n} Einträge zur Mediathek hinzugefügt"
+  },
+  "{n}个已经在素材库里了": {
+    "one": "{n} war schon in der Mediathek",
+    "other": "{n} waren schon in der Mediathek"
+  },
+  "{n}个不是视频、声音或图片，跳过了": {
+    "one": "{n} übersprungen, kein Video, Audio oder Bild",
+    "other": "{n} übersprungen, keine Videos, Audios oder Bilder"
+  },
+  "已经在素材库里了": "Schon in der Mediathek",
+  "没有放进素材库": "Nichts zur Mediathek hinzugefügt",
+  "正在放进素材库": "Wird zur Mediathek hinzugefügt",
+  "{n}个文件夹打不开": {
+    "one": "{n} Ordner ließ sich nicht öffnen",
+    "other": "{n} Ordner ließen sich nicht öffnen"
+  },
+  "一次最多放 500 个，剩下的再拖一次": "Höchstens 500 auf einmal. Für den Rest noch einmal ablegen",
+  "拖进来的东西里没有视频、声音或图片": "Im Abgelegten sind keine Videos, Audios oder Bilder"
 }
