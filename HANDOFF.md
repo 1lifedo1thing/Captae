@@ -233,6 +233,24 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
   正式版桌面端编译有 2 条 unused_mut 警告（只在正式版，app_update.rs:405、remote_cmds.rs:26，0.3.0 就有）。
 - **还是要维护者自己做的**：真账号（Google 通行密钥、B 站密码管理器）在浏览器里登录一次再下要登录的视频。
 
+## issue #5（烧进画面的中文成了方框）和更新说明（2026-11-30，跟 0.5.0 一起发，还没发）
+
+用户：「这个修一下吧。之后从下个版本开始，在应用更新前就可以看到更新内容，更新完后也会显示一下有什么内容吧」；定了跟 0.5.0 一起发、现在只写代码和测试、不在 issue #5 下回复。
+提交在本地 `public-main`（8fa7f44、76d4cb9、830bd1d 和这次的文档），**没推到 GitHub**。计划和记录在维护者本机 `work/whats-new/`（`PLAN.md`、截图 `shots/`、Devin 说明和证据 `devin/`、实测脚本 `real-test.py`）。
+
+- **issue #5**：Captae 烧字幕不指定字体，libass 用 Arial，中日韩的字靠系统补字；macOS 上 CoreText 先给系统私有目录的 `PingFangUI.ttc`，libass 打不开，
+  有的电脑接着找得到下载好的苹方，有的找不到，字就成了方框。现在 SRT / VTT 里有中日韩文字时直接指定系统自带的字体（做法和字体表见 DESIGN 第 6 节字幕），
+  Linux 上系统没装中日韩字体时先报「先装 fonts-noto-cjk」、不烧。三个平台实测（Devin，用 0.4.0 包里的 ffmpeg 手动烧中日韩，不指定 vs 指定）：
+  macOS 26.6 原样复现了方框（中文），指定后正常；Windows 不指定也不出方框（DirectWrite 会补），指定后中文用雅黑（原来补成正黑 UI）；
+  Ubuntu 没装中日韩字体时两种都是方框，装了 fonts-noto-cjk 后指定的各用各的字形（不指定的中韩都补成日文字形）。Docker 的 Ubuntu 里装字体前后各真烧了一次。
+- **更新说明**：每个版本一份 `apps/desktop/release-notes/<版本>.json`（8 种语言）。更新前（「重新打开」前的弹窗、设置 › 关于）显示新版本的说明（来自 latest.json 的 `notes`，发版脚本从这个文件生成）；
+  更新后第一次打开弹「已更新到 x」（应用里打包了各版本的说明，跳过的版本也列出来）。做法见 DESIGN 15.3、15.6。
+  演示构建截图（中英德日法、最窄窗口）；开发版真后端（`work/whats-new/real-test.py`，假的本机更新服务）4 项过；`i18n.py check --strict` 也查说明文件。
+- **发 0.5.0 时要做的**：`apps/desktop/release-notes/0.5.0.json` 里现在是这两条，0.5.0 其他功能做完往里加（8 种语言、条数一样），再照「公开发布」那一节发。
+  0.4.0 的 Captae 不认新的说明格式：0.4.0 的用户更新到 0.5.0 时，更新前还是只看到版本号，更新后能看到说明；从 0.5.0 往后的更新，更新前也看得到。
+- **待查**（0.4.0 发布后的真更新测试里看到的）：Linux AppImage 上浏览器插件没自己跟到 0.4.0，Devin 手动点了刷新；Windows、macOS 都是自己跟上的，
+  插件每分钟才打一次招呼，截图看不出 Devin 等了多久，可能只是没等够。下次有 Linux 真机时装着插件更新一次、等两分钟看看。
+
 ## 目录
 
 ```
@@ -391,6 +409,7 @@ scripts/render-dmg-background.sh              # 改了安装包窗口的背景�
   Windows / Linux 是 release-winlinux.yml 46388813227 按标签打的（检查都过，Windows 两条提醒是没签名）；`release-sign-updates.sh v0.4.0 --run 46388813227` 先 `--no-upload` 演练再上传，
   三个安装包和 CI 日志的 SHA256 对上、四个签名核对过、SHA256SUMS.txt 和本机逐个核对过。发布说明写了 macOS 11 上装着 0.3.0 的先别更新（最低系统改成 12）。
   测试和修复见上面「0.4.0 发版前的测试和修复」，过程记在维护者本机 `work/release-0.4.0/PLAN.md`。候选分支 `rc/0.4.0` 用完删了。
+  发布后 Devin 三台从 0.3.0 真的走了一次应用内更新到 0.4.0（Windows NSIS、Linux AppImage、macOS）：都过；在下的任务接着下（Windows、macOS 测到）、插件跟着换（Windows、macOS 自己跟上，Linux 手动点了刷新，见上面「待查」）。
 - 以后在本地分支 `public-main` 上开发（跟踪公开仓库的 `main`）。旧历史在本地 `round3` 等分支和远端 `archive`（`Captae-archive`），不要推到公开仓库。
 - 发新版：先写这一版的更新说明 `apps/desktop/release-notes/<版本>.json`（8 种语言，应用里更新前后都显示它，发版脚本没有它就停）→ 改四处版本号 → macOS 用 `scripts/build-release.sh`（也打出应用内更新用的 `.app.tar.gz` 和签名）→ 推标签、建草稿 Release 传 dmg 和源码包 → 手动运行 `release-winlinux.yml`（填标签、勾上传）
   → `scripts/release-sign-updates.sh <标签>`（签 Windows / Linux 的更新签名、生成 `latest.json`、补 `SHA256SUMS.txt`，见 DESIGN 15.6）→ 发布。点「发布」那一刻，装着 0.3.0 以后版本的用户就会收到更新。

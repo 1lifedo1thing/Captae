@@ -326,6 +326,7 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   Linux 上系统没装这种文字的字体时（`fc-list :lang=zh-cn|ja|ko` 查不到），指定字体也没用（fontconfig 退回 DejaVu，照样方框），先报「先装 fonts-noto-cjk」、不烧；fc-list 不在时不拦。
   三个平台实测（Devin，0.4.0 包里的 ffmpeg）：Windows 走 DirectWrite，不指定也会补字（中文补成微软正黑 UI），指定后直接用微软雅黑 / Yu Gothic / Malgun Gothic；
   Ubuntu 没装中日韩字体时不管指不指定都是方框（和 issue #5 一样），装了 fonts-noto-cjk 后不指定会把中文、韩文都补成日文字形，指定后各用各的。
+  macOS 26.6（AssetsV2 里没有下载好的苹方）原样复现了 issue #5：不指定时中文全是方框（打开 PingFangUI.ttc 失败几千次、找不到别的补字字体），日文、韩文碰巧补到了ヒラギノ、Apple SD Gothic Neo；指定后三种都直接读 /System/Library/Fonts 里的字体，正常。
 - 发给 AI：一个视频变成 AI 能直接读的材料——720p 下载（已经在素材库里就直接用）、取文字稿（网站字幕优先，其次本地识别）、挑关键画面（每秒 4 帧扫一遍全片，按时长平均分段，每段取变化最大的那次换镜头稳定后的画面、没有换镜头取中间，避开黑场闪白；默认按时长 6–12 张，AI 助手最多可要 20 张，见 `ffmpeg::keyframes`），
   写出 `context.md`、`frames/`、`transcript.srt`、`meta.json`，再把文字、HTML 和图片文件放进剪贴板。插件里的「发给 AI」带浏览器的登录状态（同一个开关），AI 助手调 `share_video` 不带。
   多视频的帖子：插件认出网页上是哪一个时带 `playlist_item`（`ShareOpts`，插件 → 宿主 → 本机接口一路带过来），只下、只发那一个（这时不按帖子地址找素材库里已有的，同一条帖子的几个视频记的是同一个地址）；
