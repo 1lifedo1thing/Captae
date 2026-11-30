@@ -1,6 +1,6 @@
 # Captae 交接文档
 
-2026-11-24 第三轮交接（含收尾修补和最后一轮，版本 0.2.0），2026-11-26 补了公开发布前的改动。2026-11-28 发了 0.3.0（见下面「公开发布」）。下面是真实状态：做了什么、怎么构建和测试、测到什么程度、还有什么没做。
+2026-11-24 第三轮交接（含收尾修补和最后一轮，版本 0.2.0），2026-11-26 补了公开发布前的改动。2026-11-28 发了 0.3.0、2026-11-30 发了 0.4.0（见下面「公开发布」「0.4.0 发版前的测试和修复」）。下面是真实状态：做了什么、怎么构建和测试、测到什么程度、还有什么没做。
 设计和架构看 `docs/DESIGN.md`，界面规范看 `docs/design/README.md`，动效看 `docs/MOTION.md`，多语言看 `docs/I18N.md`，许可证看 `docs/LICENSING.md` 和 `THIRD_PARTY_NOTICES.md`。
 
 ## 现在是什么
@@ -180,7 +180,7 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
   Docker 的 Ubuntu 22.04 里核心库单元测试 286 过、2 个没过（还是 `engine::remux` 那两个，容器里 ffmpeg 4.4.2 的问题）；端到端测试在容器里网页那一步过了，直链那一步和原有的 `end_to_end` 一样挂在容器里 apt 的 aria2 1.36 不认 `--no-want-digest-header`（和这次无关）。
   演示构建的截图在 `work/shots/section/`（脚本 `work/clip/test/section_shot.py`）。
 - **没做**：插件面板里填时间；手机端导入从电脑传来的片段时不带 `clip` 标记；演示数据的译文表（`mock-i18n.json`，维护者本机用 Gemini 生成）没重新生成，演示版换成别的语言时「只下 …」那几个字还是中文。
-- **要在真机上看的**：真窗口里的弹层、真 YouTube 链接只下一段（本机测的是本地测试网页）。
+- **要在真机上看的**：真窗口里的弹层、真 YouTube 链接只下一段——2026-11-30 在三个平台的真机上都测过了，见「0.4.0 发版前的测试和修复」。
 
 ## 登录窗口：通行密钥、密码填充 → 在浏览器里登录（2026-11-29）
 
@@ -195,9 +195,43 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
   真窗口：开发版（标识 `app.captae.dev.lb`，不显示窗口、`CAPTAE_TEST_NO_BROWSER`）+ Chrome for Testing（`work/login-browser/t_handoff.py`，12 项全过）：
   插件没来打招呼、哔哩哔哩（浏览器里没登录不动存储 → 种上假 SESSDATA 写进存储并结束、本来就登录着一报到就好）、本机测试网站（点「完成」写进去）、令牌不对、回到这里登录、10 秒没报到、日志里搜不到 cookie 的值；
   `t_cmdline.py`：浏览器开着时命令行和 `open -a` 交来的过渡页地址都能打开。
-- **没测到**：真账号（Google 用通行密钥、B 站用密码管理器）在浏览器里登录一次再下载要登录的视频，要维护者自己试；真的从 Captae 里用 `open -a` 拉起用户自己的 Chrome（测试里换成了测试浏览器）；Windows、Linux 真机。
+- **没测到**：真账号（Google 用通行密钥、B 站用密码管理器）在浏览器里登录一次再下载要登录的视频，要维护者自己试；~~真的从 Captae 里用 `open -a` 拉起 Chrome；Windows、Linux 真机~~（2026-11-30 都测过了，见「0.4.0 发版前的测试和修复」）。
 - **已知**：Captae 刚打开、插件还没打招呼（最多 1 分钟）时按钮会先说插件没连上；Google 账号的会话 cookie 在 Chrome 里绑设备（DBSC）时，拿到 Captae 里可能用不久。
   窗口里本身还是用不了通行密钥和存好的密码（系统限制），网站先推通行密钥时要自己点「用其他方式登录」或者改走浏览器。
+
+## 0.4.0 发版前的测试和修复（2026-11-30）
+
+用户：「看看自上次更新以来现在有什么更新，之后给它们全面跑一次测试E2E 还有各个平台都要安排上，合并一下，再发一个 release」。
+计划和逐步记录在维护者本机 `work/release-0.4.0/PLAN.md`（Devin 说明 `devin/*.md`、回报 `devin/*.out`、证据 `devin/ev-*`、日志 `logs/`）。
+
+- **0.3.0 以后的更新**：aria2 从源码编（issue #3）、只下一段（issue #4）、在浏览器里登录（原来没提交，1250a14）；issue #3 的第二个问题（语音识别模型下不了）没人修——
+  macOS 15 的系统 Python 3.9 只装得上 huggingface_hub 1.8.0，它给进度条多传 `name`，修了（19f42ed）。版本号 0.4.0。PR #2（外部贡献者改 README 一个词）CLA 没签，没合。
+- **独立审查**（`review/REPORT.md`）：中 3、低 8，修了 9 条（9da81f1）：只下一段「从 0 到超过时长」就是整个视频（原来存进 queue.json 下次打开任务会丢）、
+  截不了 / 截失败时整个保存不标片段、浏览器登录写存储先记下原来的、写完回读核对、失败放回去，插件连上级域名的 cookie 一起取，
+  迟到的 LOGIN_GONE 不停新一轮，10 秒没报到令牌留着（浏览器冷启动慢），日志不记令牌，弹层两位小数。没改的：Chrome 多个用户资料（发布说明已知情况）、macOS 11 收到更新打不开（发布说明写了）。
+- **三个平台真机**（Devin，装正式候选包）：macOS 26.6、Windows Server 2022、Ubuntu 22.04。安装、只下一段（桌面端弹层、直链、M3U8、命令行、MCP）、
+  在浏览器里登录（真 Chrome；本机测试网站点「完成」、哔哩哔哩假 SESSDATA 自动带回、回到这里登录、令牌不对、Chrome 关着时拉起；Windows 另测了 Edge）、
+  语音识别、直链 / YouTube 下载、暂停继续、退出不留进程、录直播、插件网页按钮（只下一段不算下载过了）、工具栏面板、插件拉起 Captae、素材库转换剪辑、卸载、AppImage。
+  WebView2 的 AddOrUpdateCookie、WebKitGTK 的 add_cookie 第一次在真机上跑通。macOS 上 issue #3 那条路（系统 Python 3.9 + huggingface_hub 1.8.0）模型下完、字幕生成成功。
+- **真机查出、修了的（15c805f）**，都不是这次新改出来的：
+  - Windows 没装微软 VC++ 运行库：`import onnxruntime` 报 DLL load failed，转文字时 ctranslate2 建模型直接崩（access violation，什么都不打印），界面只说「语音识别没有完成」。
+    现在装完组件先试运行，起不来不说「可以用了」；转文字失败时 Windows 上再试一次、认出缺运行库给下载地址（装 vcredist140 后要重开 Captae 才好）。
+  - 转文字时 stderr 接了管道没人读（警告多了会把进程卡住）：现在一直读，失败带最后一行原因或退出码。
+  - Ubuntu 没装 python3-venv：`python3 -m venv` 照样建出没有 pip 的环境（退出码成功），报 No module named pip，装好 python3-venv 后还一直用坏环境。现在查 pip，没有就删环境、提示装 python3-venv。
+  - uv 在 ~/.local/bin 放的 python3.12 是链接，用链接建的环境找不到标准库（维护者 Mac 上发现）：建失败时换真路径再建一次。
+  - 手动跑的 `crates/captae-core/tests/whisper_live.rs`：真装组件、下 tiny 模型、转一段话。
+  - Ubuntu 没装 python3-venv 时 `python3 -m venv` 有时退出码 1、目录留着，「请装 python3-venv」打在 stdout 上（原来只看 stderr，第一次点安装只说「建 Python 环境失败：」）：
+    建失败时删目录、stdout 和 stderr 一起看（7f37eff，测试 failed_venv_leaves_nothing_behind 在 Docker 的 Ubuntu 22.04 上跑）。
+- **第三轮**（15c805f 的包）：Windows 没装 VC++ 运行库时点安装，提示「缺少微软的 Visual C++ 运行库，装上以后重新打开 Captae 再试」和下载地址，不显示 Ready；
+  装 vcredist140、重开后装好，speech.wav 和视频都转出字幕；只下一段、浏览器登录、直链下载冒烟都过。Linux：提示装 python3-venv、装好后一次装上，直链 / 网页下载过。
+  Linux 上转文字 Devin 加不进本机文件，改在 Docker 的 Ubuntu 22.04 里用 whisper_live 真装真转过了（Python 3.10.12）。
+  Linux 上 L3/L4/L6/L7、暂停继续、插件按钮、AppImage 加载插件没在这一轮真机上测：那台 Chrome「加载已解压」的 GTK 文件框没法自动操作；这些逻辑三个平台共用、
+  macOS 和 Windows 真机过了，Linux 自己的部分（add_cookie、打开浏览器）第二轮 L2 过了。
+- **测试环境的事**（不是 Captae 的问题）：Devin 有一台 Ubuntu（Xtigervnc + KDE）XTEST 鼠标点不中任何窗口，换了一台；apt 装的正式版 Chrome 158 在那台上装不了解压的插件，改用 Chromium / Chrome for Testing；
+  archive.org、Devin 的网速太快，暂停测试改用测试工具里的限速服务（`work/release-0.4.0/devin/kit/captae_test.py slow`）；Blender 的 Big Buck Bunny 直链 404 了。Devin 附件上限约 150 MB 以下，安装包切成 45 MB 一块传。
+- **没改的小毛病**：只下一段「开始超过时长」归成 unknown 错误码，命令行「下一步」写「没认出是什么问题」（15 个错误码界面 / 插件 / AI 共用，为这一句加新码牵动大）；
+  正式版桌面端编译有 2 条 unused_mut 警告（只在正式版，app_update.rs:405、remote_cmds.rs:26，0.3.0 就有）。
+- **还是要维护者自己做的**：真账号（Google 通行密钥、B 站密码管理器）在浏览器里登录一次再下要登录的视频。
 
 ## 目录
 
