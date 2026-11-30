@@ -228,5 +228,11 @@
   "一次最多放 500 个，剩下的再拖一次": "Hasta 500 a la vez. Suelta de nuevo para el resto",
   "拖进来的东西里没有视频、声音或图片": "Lo que soltaste no tiene vídeos, audio ni imágenes",
   "用你登录的腾讯元宝解析，画质是预览档": "Se lee con tu sesión de Tencent Yuanbao, en calidad de vista previa",
-  "只认分享出来的链接（weixin.qq.com/sph/…）": "Se está leyendo otro enlace de Channels. Este va después"
+  "只认分享出来的链接（weixin.qq.com/sph/…）": "Se está leyendo otro enlace de Channels. Este va después",
+  "订阅": "Suscripciones",
+  "{title}有{n}个新视频": {
+    "one": "{title} tiene {n} vídeo nuevo",
+    "other": "{title} tiene {n} vídeos nuevos"
+  },
+  "一次太多，没有自动下载，去「订阅」里挑着下": "Demasiados a la vez para descargarlos automáticamente. Elige los que quieras en Suscripciones"
 }

@@ -80,6 +80,37 @@ CREATE TABLE IF NOT EXISTS cues (
   text     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS cues_asset ON cues(asset_id, lang, start_ms);
+-- 订阅（subs.rs）：关注的频道、播放列表、播客；sub_items 是里面出过的条目（state：old / new / queued / done / failed / skipped）
+CREATE TABLE IF NOT EXISTS subs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  url         TEXT NOT NULL UNIQUE,
+  list_key    TEXT UNIQUE,                 -- 网站 + 列表编号（同一个频道换个写法也认得出），读不到编号时是 NULL
+  kind        TEXT NOT NULL,               -- channel / playlist / podcast
+  title       TEXT NOT NULL,
+  plat        TEXT NOT NULL DEFAULT '',    -- 网站代号（login::site_key）
+  thumb       TEXT,
+  mode        TEXT NOT NULL DEFAULT 'notify',  -- notify 只提醒 / auto 自动下载
+  fmt         TEXT NOT NULL DEFAULT 'best',
+  created_at  INTEGER NOT NULL,
+  last_check  INTEGER NOT NULL DEFAULT 0,
+  fails       INTEGER NOT NULL DEFAULT 0,
+  error       TEXT
+);
+CREATE TABLE IF NOT EXISTS sub_items (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  sub_id    INTEGER NOT NULL REFERENCES subs(id) ON DELETE CASCADE,
+  item_key  TEXT NOT NULL,
+  url       TEXT NOT NULL,
+  title     TEXT NOT NULL,
+  dur       TEXT,
+  thumb     TEXT,
+  seen_at   INTEGER NOT NULL,
+  state     TEXT NOT NULL,
+  job_id    INTEGER,
+  asset_id  INTEGER,
+  UNIQUE(sub_id, item_key)
+);
+CREATE INDEX IF NOT EXISTS sub_items_job ON sub_items(job_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS cues_fts USING fts5(text, content = 'cues', content_rowid = 'id', tokenize = 'trigram');
 CREATE TRIGGER IF NOT EXISTS cues_ai AFTER INSERT ON cues BEGIN
   INSERT INTO cues_fts(rowid, text) VALUES (new.id, new.text);
@@ -258,6 +289,12 @@ pub struct Library {
 }
 
 impl Library {
+    /// 同一个 SQLite 里别的表（订阅 subs.rs）用：拿着连接做一件事
+    pub(crate) fn with_db<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let db = self.db.lock().unwrap();
+        f(&db)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path).with_context(|| crate::tr!("打开素材库失败：{path}", path = path.display()))?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;

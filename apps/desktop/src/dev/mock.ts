@@ -28,6 +28,7 @@ import { AGENT_TOOLS, agentHandlers, DEMO_PRESETS, demoCalls } from "./mock-agen
 import { extensionHandlers } from "./mock-extension";
 import { libraryHandlers } from "./mock-library";
 import { categoryHandlers } from "./mock-categories";
+import { subsHandlers } from "./mock-subs";
 import { remoteHandlers } from "./mock-remote";
 import { updateHandlers } from "./mock-update";
 import bbb from "./img/bbb-frank.jpg";
@@ -453,6 +454,28 @@ function demoJobs(): Job[] {
             pri: -2,
             err: "下载微信视频号要先在 Captae 里登录腾讯元宝",
             fail: { code: "need_login", message: "下载微信视频号要先在 Captae 里登录腾讯元宝", site: "腾讯元宝", action: "login" },
+          }),
+        ]
+      : []),
+    // 粘了一个频道的链接，停在选条目（?chan 时才有）：能顺便订阅
+    ...(q.has("chan")
+      ? [
+          job({
+            id: 66,
+            title: "Blender Studio · 频道里最新的视频",
+            url: "https://www.youtube.com/@BlenderStudio/videos",
+            plat: "youtube",
+            thumb: IMG.bbb,
+            state: "pause",
+            phase: "probe",
+            pri: -1,
+            choose: true,
+            listKind: "channel",
+            entries: [
+              { id: "c1", n: 1, item: 1, title: "Sprite Fright · 幕后：怎么做毛茸茸的蘑菇", dur: 860, thumb: IMG.tos1, url: "https://www.youtube.com/watch?v=sf1" },
+              { id: "c2", n: 2, item: 2, title: "Charge · 开放电影正片", dur: 252, thumb: IMG.tos5, url: "https://www.youtube.com/watch?v=charge1" },
+              { id: "c3", n: 3, item: 3, title: "Big Buck Bunny 4K 重制花絮", dur: 634, thumb: IMG.bbb, url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ" },
+            ],
           }),
         ]
       : []),
@@ -1105,7 +1128,7 @@ export function createMock() {
     window_ctl: () => undefined,
   };
 
-  const tables = [core, libraryHandlers, categoryHandlers, agentHandlers, extensionHandlers, remoteHandlers, updateHandlers];
+  const tables = [core, libraryHandlers, categoryHandlers, agentHandlers, extensionHandlers, remoteHandlers, updateHandlers, subsHandlers];
 
   // 等界面画出来、下载页订阅了事件再发（截图时也要等一下）
   if (q.has("wait")) setTimeout(() => void core.login_open({ jobId: 27, kind: "login" }, ctx), STILL ? 400 : 1200);

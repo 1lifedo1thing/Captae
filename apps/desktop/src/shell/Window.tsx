@@ -13,6 +13,8 @@ import { getPref, setPref } from "@/lib/prefs";
 import { go, useRoute } from "@/lib/route";
 import { Downloads } from "@/pages/Downloads";
 import { Library } from "@/pages/Library";
+import { Subscriptions } from "@/pages/Subscriptions";
+import { setSubsNew } from "@/pages/subs/store";
 import { Agent } from "@/pages/Agent";
 import { Extension } from "@/pages/Extension";
 import { SettingsDialog } from "@/dialogs/Settings";
@@ -95,6 +97,18 @@ export function Window() {
     [],
   );
 
+  // 订阅查出新的：侧栏的数字跟着变；只提醒的订阅出了新视频弹一条，能直接去订阅页看
+  useEffect(
+    () =>
+      onEvent("subs", (ev) => {
+        setSubsNew(ev.fresh);
+        // held：自动下载的一次查出太多（网站改了链接写法、播客换了托管时会整批算成新的），没有自动下载，让用户去挑
+        for (const x of ev.news)
+          notify(t("{title}有{n}个新视频", { title: x.title, n: x.n }), x.held ? t("一次太多，没有自动下载，去「订阅」里挑着下") : undefined, { label: t("查看"), run: () => go("subs") });
+      }),
+    [],
+  );
+
   // 下载完成：在哪一页都提示，能直接去素材库看
   useEffect(
     () =>
@@ -131,6 +145,8 @@ export function Window() {
           </main>
         ) : page === "library" ? (
           <Library />
+        ) : page === "subs" ? (
+          <Subscriptions />
         ) : page === "agent" ? (
           <Agent />
         ) : page === "extension" ? (

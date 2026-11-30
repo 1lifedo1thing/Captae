@@ -2,7 +2,7 @@
 // 动效（配方 c1、c3、c7、g3）：进场 opacity + 上方 8px、弹簧 0.4s 不回弹；退场 opacity + scale .95、150ms；
 // 其余行同时让位（列表外层 AnimatePresence popLayout + 这里的 layout）；状态块用 Swap 互换；暂停和继续的图标用 IconSwap。
 // 进度、速度、剩余时间这些数字每秒变好几次，不做动画，只用等宽数字防抖（配方 c6）。
-import { AlertCircleIcon, Copy01Icon, MoreHorizontalIcon, PauseIcon, PlayIcon, RepeatIcon, SecurityCheckIcon, SquareLock02Icon, StopIcon } from "@hugeicons/core-free-icons";
+import { AlertCircleIcon, Copy01Icon, MoreHorizontalIcon, PauseIcon, PlayIcon, RepeatIcon, RssIcon, SecurityCheckIcon, SquareLock02Icon, StopIcon } from "@hugeicons/core-free-icons";
 import { motion, useReducedMotion } from "motion/react";
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { Button } from "@/components/ui/button";
@@ -13,11 +13,12 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ShimmerText } from "@/components/ui/shimmer-loader";
 import { Spinner } from "@/components/ui/spinner";
 import { decimal, t, tAny, tx } from "@/i18n";
-import { fileSrc } from "@/lib/bridge";
+import { errText, fileSrc, invoke } from "@/lib/bridge";
 import { siteLabel } from "@/lib/detect";
 import { clock, mb, whenLabel } from "@/lib/format";
 import { REVEAL } from "@/lib/os";
 import { go } from "@/lib/route";
+import { notify } from "@/lib/notify";
 import { jobAction, setVariant } from "@/lib/store";
 import type { Job } from "@/lib/types";
 import { Countdown, Elapsed, Icon, IconSwap, ProgressBar, SiteIcon, Swap, Thumb, TipIcon } from "@/parts";
@@ -383,6 +384,7 @@ function BarBlock({ j, view, ahead }: { j: Job; view: View; ahead: number }) {
 function ChooseBlock({ j }: { j: Job }) {
   const entries = j.entries ?? [];
   const [on, setOn] = useState<Set<string>>(() => new Set(entries.map((e) => e.id)));
+  const [sub, setSub] = useState<"busy" | "done" | null>(null);
   const all = on.size === entries.length;
   const flip = (id: string, v: boolean) =>
     setOn((s) => {
@@ -420,7 +422,36 @@ function ChooseBlock({ j }: { j: Job }) {
         <Button variant="ghost" size="sm" onClick={() => setOn(all ? new Set() : new Set(entries.map((e) => e.id)))}>
           {all ? t("全不选") : t("全部选上")}
         </Button>
+        {/* 频道、播放列表、播客：顺便订阅（只提醒；要自动下载去「订阅」页改）。多视频帖子没有。读列表要几秒：转着、不能再点；订上了换成「订阅了」 */}
+        {(j.listKind === "channel" || j.listKind === "playlist" || j.listKind === "podcast") && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="cp-entries-sub"
+            icon={<Icon icon={RssIcon} size={14} />}
+            loading={sub === "busy"}
+            disabled={sub === "done"}
+            onClick={() => {
+              if (sub) return;
+              setSub("busy");
+              void subscribe(j).then((ok) => setSub(ok ? "done" : null));
+            }}
+          >
+            {sub === "done" ? t("订阅了") : j.listKind === "playlist" ? t("订阅这个播放列表") : j.listKind === "podcast" ? t("订阅这个播客") : t("订阅这个频道")}
+          </Button>
+        )}
       </div>
     </div>
   );
+}
+
+/** 从选条目那里订阅：现在列出来的这些算看过，以后出的才提醒。提示里的名字用订阅存的（频道名，不带「· 频道里最新的视频」） */
+function subscribe(j: Job): Promise<boolean> {
+  return invoke<{ subs: { title: string; url: string }[] }>("sub_add", { url: j.url, mode: "notify", fmt: "best" })
+    .then((v) => {
+      const name = v.subs[0]?.title ?? j.title;
+      notify(t("订阅了"), t("{name}出新视频时，在「订阅」里告诉你", { name }), { label: t("查看"), run: () => go("subs") });
+      return true;
+    })
+    .catch((e) => (notify(t("没订阅上"), errText(e)), false));
 }

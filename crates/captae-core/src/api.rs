@@ -56,7 +56,7 @@ impl FocusTarget {
             return Some("/downloads?paste".into());
         }
         match self.page.as_deref() {
-            Some(p @ ("downloads" | "library" | "agent" | "extension")) => Some(format!("/{p}")),
+            Some(p @ ("downloads" | "library" | "subs" | "agent" | "extension")) => Some(format!("/{p}")),
             _ => None,
         }
     }

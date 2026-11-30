@@ -316,5 +316,11 @@
   "画质是预览档，不是原画": "Preview quality, not the original",
   "能拿到的是视频号给分享预览用的那一档，常见 720p。": "What's available is the version Channels uses for share previews, usually 720p.",
   "只下你有权保存的视频": "Only download videos you have the right to keep",
-  "视频号的视频是加密的，Captae 下完在这台电脑上解开。微信改了做法时可能突然下不了。": "Channels videos are encrypted. Captae decrypts them on this computer after downloading. It may stop working without warning if WeChat changes how this works."
+  "视频号的视频是加密的，Captae 下完在这台电脑上解开。微信改了做法时可能突然下不了。": "Channels videos are encrypted. Captae decrypts them on this computer after downloading. It may stop working without warning if WeChat changes how this works.",
+  "订阅这个频道": "Subscribe to this channel",
+  "订阅这个播放列表": "Subscribe to this playlist",
+  "订阅了": "Subscribed",
+  "{name}出新视频时，在「订阅」里告诉你": "When {name} posts a new video, you'll see it in Subscriptions",
+  "没订阅上": "Couldn't subscribe",
+  "订阅这个播客": "Subscribe to this podcast"
 }

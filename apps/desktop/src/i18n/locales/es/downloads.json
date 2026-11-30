@@ -319,5 +319,11 @@
   "画质是预览档，不是原画": "Calidad de vista previa, no la original",
   "能拿到的是视频号给分享预览用的那一档，常见 720p。": "Lo que se obtiene es la versión que Channels usa para las vistas previas al compartir, normalmente 720p.",
   "只下你有权保存的视频": "Descarga solo vídeos que tengas derecho a guardar",
-  "视频号的视频是加密的，Captae 下完在这台电脑上解开。微信改了做法时可能突然下不了。": "Los vídeos de Channels están cifrados; Captae los descifra en este ordenador después de descargarlos. Puede dejar de funcionar sin aviso si WeChat cambia su funcionamiento."
+  "视频号的视频是加密的，Captae 下完在这台电脑上解开。微信改了做法时可能突然下不了。": "Los vídeos de Channels están cifrados; Captae los descifra en este ordenador después de descargarlos. Puede dejar de funcionar sin aviso si WeChat cambia su funcionamiento.",
+  "订阅这个频道": "Suscribirse a este canal",
+  "订阅这个播放列表": "Suscribirse a esta lista de reproducción",
+  "订阅了": "Suscrito",
+  "{name}出新视频时，在「订阅」里告诉你": "Cuando {name} publique un vídeo nuevo, lo verás en Suscripciones",
+  "没订阅上": "No se pudo suscribir",
+  "订阅这个播客": "Suscribirse a este pódcast"
 }

@@ -31,6 +31,7 @@ mod remote_cmds;
 #[cfg(target_os = "macos")]
 mod menu;
 mod open_browser;
+mod subs_cmds;
 mod task_cmds;
 
 type R<T> = Result<T, String>;
@@ -461,7 +462,7 @@ fn route_of(href: &str) -> String {
         None => href.split_once('?').unwrap_or((href, "")),
     };
     let page = path.trim_start_matches('/').trim_start_matches("app-").trim_end_matches(".html");
-    let page = if matches!(page, "downloads" | "library" | "agent" | "extension") { page } else { "downloads" };
+    let page = if matches!(page, "downloads" | "library" | "subs" | "agent" | "extension") { page } else { "downloads" };
     if hash.is_empty() {
         format!("/{page}")
     } else {
@@ -645,6 +646,8 @@ fn main() {
                     }
                 });
             }
+            // 订阅：定时查有没有新的（subs_cmds.rs）
+            subs_cmds::schedule(core.clone());
             // core 事件 → 页面
             let mut rx = core.subscribe();
             let h = app.handle().clone();
@@ -671,7 +674,7 @@ fn main() {
             quit_on_signals(app.handle().clone());
             // --page library：页面还没加载，直接把地址换成 index.html#/library（单页应用按 # 选页面）
             if let (Some(p), Some(w)) = (start_page.as_deref(), app.get_webview_window("main")) {
-                if matches!(p, "downloads" | "library" | "agent" | "extension") {
+                if matches!(p, "downloads" | "library" | "subs" | "agent" | "extension") {
                     if let Ok(mut u) = w.url() {
                         u.set_path("/index.html");
                         u.set_fragment(Some(&format!("/{p}")));
@@ -882,6 +885,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             boot, set_settings, set_presets, preset_check, take_sniffed, library_count, add_job, job_action, set_variant, pause_all, resume_all,
             reveal, open_path, copy_text, read_clipboard, clip_ask::clip_check, media_server::media_src, choose_save_dir, save_dir_label, window_ctl, library_query, library_tags,
             task_convert, task_subtitle, task_trim, js_log, deps_status, open_url, install_whisper, extension_path, extension_install_help,
+            subs_cmds::subs_list, subs_cmds::sub_add, subs_cmds::sub_update, subs_cmds::sub_remove, subs_cmds::sub_check, subs_cmds::sub_item,
             library_cmds::library_get, library_cmds::library_find_url, library_cmds::library_import, library_cmds::copy_files, drag_link::drag_link, library_cmds::library_cues_search, library_cmds::library_cues, library_cmds::task_cut_lines, library_cmds::library_remove, library_cmds::library_trash, library_cmds::library_share,
             library_cmds::library_frames, library_cmds::library_waveform, library_cmds::subtitle_tracks, library_cmds::pick_audio_file,
             library_cmds::task_concat, library_cmds::site_open, library_cmds::site_project_dir, library_cmds::site_open_project, library_cmds::site_snapshot,

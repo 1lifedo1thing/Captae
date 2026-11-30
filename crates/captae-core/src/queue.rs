@@ -472,6 +472,7 @@ impl Core {
             tmp: None,
             section: req.section,
             gallery: None,
+            list_kind: None,
             req,
             meta: None,
         };
@@ -491,6 +492,9 @@ impl Core {
         self.emit(Event::Job { job: Box::new(job.clone()) });
         self.persist_queue();
         self.wake.notify_one();
+        if let Some(item) = job.req.sub_item {
+            crate::subs::on_job_added(self, item, id as i64);
+        }
         Ok(job)
     }
 
@@ -567,6 +571,10 @@ impl Core {
                     // 中间目录以后没有谁会接着用。下完的只是从列表里拿掉，不碰
                     if a == JobAction::Cancel || (j.state != JobState::Done && !shared) {
                         self.cleanup_partial(&j);
+                    }
+                    // 订阅加进来的、还没下完就拿掉了：订阅里那一条改回新的，能再下
+                    if let Some(item) = j.req.sub_item.filter(|_| j.state != JobState::Done) {
+                        crate::subs::on_job_removed(self, item);
                     }
                 }
                 self.done.lock().unwrap().remove(&id);
@@ -927,6 +935,14 @@ impl Core {
                     h.update(|j| fail_job(j, f));
                 }
             }
+            // 订阅加进来的：订阅页那一条跟着改成下完了 / 没下成（按条目编号认，任务编号每次打开都重新排）
+            if let Some((item, j)) = core.job(id).and_then(|j| j.req.sub_item.map(|i| (i, j))) {
+                match j.state {
+                    JobState::Done => crate::subs::on_job_end(&core, item, j.asset_id, true),
+                    JobState::Failed => crate::subs::on_job_end(&core, item, None, false),
+                    _ => {}
+                }
+            }
             core.finish_waiters(id);
             core.persist_queue();
             core.wake.notify_one();
@@ -1133,6 +1149,8 @@ impl Core {
                                 j.boost = false;
                                 j.speed = 0.0;
                                 j.choose = true;
+                                // 频道、播放列表、播客能顺便订阅（选条目那里的「订阅这个频道」）；多视频帖子不能
+                                j.list_kind = Some(crate::subs::list_kind(&j.url).to_string());
                                 j.thumb = entries.iter().find_map(|e| e.thumb.clone());
                                 j.entries = entries;
                                 j.title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| tr!("{host} 的 {n} 个视频", host = d.host, n = n));
@@ -2106,11 +2124,15 @@ impl Core {
 
     /// 这个任务这次要带的登录状态（规则见 `login::plan`）。`needed`：报过要登录 / 要验证（YouTube 只有这时才带）
     pub async fn auth_for(&self, job: &Job, needed: bool) -> login::Auth {
-        let req = &job.req;
+        self.auth_for_url(&job.url, &job.req, job.eng == Engine::YtDlp, needed).await
+    }
+
+    /// 按链接算这次带哪份登录状态（`auth_for` 的本体；订阅读列表时没有任务，也用它）。ytdlp：交给 yt-dlp（只有它会读浏览器）
+    pub async fn auth_for_url(&self, url: &str, req: &AddRequest, ytdlp: bool, needed: bool) -> login::Auth {
         let browser = self.settings().cookies_from_browser;
         let plan = {
             let l = self.logins.lock().unwrap();
-            login::plan(&job.url, req.page_url.as_deref(), !req.cookies.is_empty(), needed, &l, &browser)
+            login::plan(url, req.page_url.as_deref(), !req.cookies.is_empty(), needed, &l, &browser)
         };
         let dir = login::auth_dir(&self.paths);
         let tools = self.toolbox();
@@ -2131,7 +2153,7 @@ impl Core {
                 }
             }
             // 读浏览器只有 yt-dlp 会：直链、M3U8 用不上
-            login::Plan::Browser(b) if job.eng == Engine::YtDlp => {
+            login::Plan::Browser(b) if ytdlp => {
                 login::Auth { browser: Some(b.into()), from: tr!("{browser} 里的登录状态", browser = login::browser_name(b)), dir, ..Default::default() }
             }
             login::Plan::Browser(_) => login::Auth::default(),
@@ -2324,6 +2346,7 @@ impl Core {
                         j.choose = true;
                         j.entries = serde_json::from_value(saved["entries"].clone()).unwrap_or_default();
                         j.thumb = saved["thumb"].as_str().map(str::to_string);
+                        j.list_kind = saved["listKind"].as_str().map(str::to_string);
                     } else if st != "pause" && saved["phase"].as_str().unwrap_or("probe") == "probe" {
                         // 退出时还在读取视频信息：重新排队，自动再读一次，不留在暂停状态。
                         // 暂停着的不算：恢复出来的暂停任务 phase 还是 probe，不看 state 的话再重开一次它就自己开始下了
@@ -2689,7 +2712,7 @@ mod tests {
         assert!(usable(&Probe { kind: "audio".into(), has_audio: true, duration: Some(30.0), ..Default::default() }));
         assert_eq!(not_media("x").code, crate::errors::ErrorCode::NoMedia);
         // mgtv-55e8de：网页说 80 分钟，下到的只有 5 分钟
-        let mut j = Job { id: 1, title: "我家那闺女2026".into(), src: String::new(), url: "https://www.mgtv.com/b/899395/24812225.html".into(), plat: None, eng: Engine::YtDlp, fmt: String::new(), dur: String::new(), thumb: None, audio: false, size: 0.0, got: 0.0, speed: 0.0, state: JobState::Run, phase: Phase::Dl, pri: 0, boost: false, err: None, fail: None, choose: false, entries: vec![], playlist: None, retry_at: None, auto_retries: 0, probe_args: vec![], needs_login: false, live: false, rec: None, when: None, untitled: false, probe_at: None, from: None, done_at: None, log: vec![], segs: vec![], tries: vec![], vars: vec![], v_idx: 0, pick_until: None, merge: 0.0, path: None, asset_id: None, tmp: None, section: None, gallery: None, req: AddRequest::default(), meta: Some(crate::engine::MediaInfo { duration: Some(4849.0), ..Default::default() }) };
+        let mut j = Job { id: 1, title: "我家那闺女2026".into(), src: String::new(), url: "https://www.mgtv.com/b/899395/24812225.html".into(), plat: None, eng: Engine::YtDlp, fmt: String::new(), dur: String::new(), thumb: None, audio: false, size: 0.0, got: 0.0, speed: 0.0, state: JobState::Run, phase: Phase::Dl, pri: 0, boost: false, err: None, fail: None, choose: false, entries: vec![], playlist: None, retry_at: None, auto_retries: 0, probe_args: vec![], needs_login: false, live: false, rec: None, when: None, untitled: false, probe_at: None, from: None, done_at: None, log: vec![], segs: vec![], tries: vec![], vars: vec![], v_idx: 0, pick_until: None, merge: 0.0, path: None, asset_id: None, tmp: None, section: None, gallery: None, list_kind: None, req: AddRequest::default(), meta: Some(crate::engine::MediaInfo { duration: Some(4849.0), ..Default::default() }) };
         let got = Probe { kind: "video".into(), width: Some(1280), height: Some(720), duration: Some(300.0), ..Default::default() };
         let f = preview_after(&j, &got).unwrap();
         assert_eq!((f.code, f.message.as_str()), (crate::errors::ErrorCode::NeedLogin, "这是会员内容，没登录只能下到 5 分钟的试看片段，完整版要登录开了会员的芒果TV 账号"));

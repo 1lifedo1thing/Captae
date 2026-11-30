@@ -219,5 +219,11 @@
   "一次最多放 500 个，剩下的再拖一次": "Up to 500 at a time. Drop again for the rest",
   "拖进来的东西里没有视频、声音或图片": "There are no videos, audio, or images in what you dropped",
   "用你登录的腾讯元宝解析，画质是预览档": "Read through your Tencent Yuanbao sign-in, in preview quality",
-  "只认分享出来的链接（weixin.qq.com/sph/…）": "Only share links work (weixin.qq.com/sph/…)"
+  "只认分享出来的链接（weixin.qq.com/sph/…）": "Only share links work (weixin.qq.com/sph/…)",
+  "订阅": "Subscriptions",
+  "{title}有{n}个新视频": {
+    "one": "{title} has {n} new video",
+    "other": "{title} has {n} new videos"
+  },
+  "一次太多，没有自动下载，去「订阅」里挑着下": "Too many at once to download automatically. Pick the ones you want in Subscriptions"
 }

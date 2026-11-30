@@ -372,5 +372,8 @@
   "找不到 ffprobe，没法读文件信息。重新安装 Captae 可以修好": "No se encuentra ffprobe, así que no se puede leer la información del archivo. Reinstalar Captae debería arreglarlo",
   "换成普通编码重来": "Se cambió a la codificación normal y se empezó de nuevo",
   "腾讯元宝": "Tencent Yuanbao",
-  "用来下微信视频号。元宝账号有被封的先例，建议用不常用的号": "Se usa para descargar de WeChat Channels. Ya se han bloqueado cuentas de Yuanbao, así que usa una que no necesites"
+  "用来下微信视频号。元宝账号有被封的先例，建议用不常用的号": "Se usa para descargar de WeChat Channels. Ya se han bloqueado cuentas de Yuanbao, así que usa una que no necesites",
+  "这是一个视频，不是频道、播放列表或播客，订阅不了": "Es un solo vídeo, no un canal, una lista de reproducción ni un pódcast, así que no se puede suscribir",
+  "已经订阅过了": "Ya estás suscrito",
+  "这是一条帖子，不是频道、播放列表或播客，订阅不了": "Es una sola publicación, no un canal, una lista de reproducción ni un pódcast, así que no se puede suscribir"
 }

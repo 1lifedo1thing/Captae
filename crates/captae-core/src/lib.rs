@@ -41,6 +41,7 @@ pub mod share;
 #[cfg(feature = "desktop")]
 pub mod site;
 pub mod sniff;
+pub mod subs;
 pub mod subtitle;
 pub mod tasks;
 pub mod tools;

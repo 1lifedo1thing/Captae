@@ -222,5 +222,11 @@
   "一次最多放 500 个，剩下的再拖一次": "500 au maximum à la fois. Déposez à nouveau pour le reste",
   "拖进来的东西里没有视频、声音或图片": "Ce que vous avez déposé ne contient ni vidéos, ni audio, ni images",
   "用你登录的腾讯元宝解析，画质是预览档": "Lu via votre connexion Tencent Yuanbao, en qualité d’aperçu",
-  "只认分享出来的链接（weixin.qq.com/sph/…）": "Un autre lien Channels est en cours de lecture. Celui-ci suit"
+  "只认分享出来的链接（weixin.qq.com/sph/…）": "Un autre lien Channels est en cours de lecture. Celui-ci suit",
+  "订阅": "Abonnements",
+  "{title}有{n}个新视频": {
+    "one": "{title} a {n} nouvelle vidéo",
+    "other": "{title} a {n} nouvelles vidéos"
+  },
+  "一次太多，没有自动下载，去「订阅」里挑着下": "Trop nombreuses pour un téléchargement automatique. Choisissez celles que vous voulez dans Abonnements"
 }

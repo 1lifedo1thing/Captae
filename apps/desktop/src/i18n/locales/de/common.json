@@ -219,5 +219,11 @@
   "一次最多放 500 个，剩下的再拖一次": "Höchstens 500 auf einmal. Für den Rest noch einmal ablegen",
   "拖进来的东西里没有视频、声音或图片": "Im Abgelegten sind keine Videos, Audios oder Bilder",
   "用你登录的腾讯元宝解析，画质是预览档": "Wird über deine Tencent-Yuanbao-Anmeldung gelesen, in Vorschauqualität",
-  "只认分享出来的链接（weixin.qq.com/sph/…）": "Ein anderer Channels-Link wird gerade gelesen. Dieser ist als Nächstes dran"
+  "只认分享出来的链接（weixin.qq.com/sph/…）": "Ein anderer Channels-Link wird gerade gelesen. Dieser ist als Nächstes dran",
+  "订阅": "Abos",
+  "{title}有{n}个新视频": {
+    "one": "{title} hat {n} neues Video",
+    "other": "{title} hat {n} neue Videos"
+  },
+  "一次太多，没有自动下载，去「订阅」里挑着下": "Zu viele auf einmal für den automatischen Download. Wähle unter „Abos“ aus, was du willst"
 }
