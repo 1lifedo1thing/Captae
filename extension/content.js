@@ -1791,6 +1791,8 @@
    * 有它的视频不再出浮动按钮组（一条帖子几个视频时除外：每个视频上的浮动按钮组只下那一个）。找不到操作栏时什么都不加，浮动按钮组照旧。
    * 网站重绘（YouTube、X 换内容时会重建操作栏）后每次扫描都重新放回去。 */
   const natives = new Map(); // 操作栏元素 → 按钮
+  const tools = new Map(); // X：操作栏元素 → 「做成图片」按钮（站点模块的 toolSlots）
+  let toolPosts = new Set(); // 操作栏里有「做成图片」的帖子：鼠标停上去不再浮出「做成图片」胶囊
   let covered = new Set(); // 有原生按钮的视频：不出浮动按钮组
   const postJobs = new Map(); // 帖子地址 → {p, busy}：按钮上的进度环
   /* 所有网站共用的部分；动效（docs/MOTION.md）：悬停颜色 120ms ease；图标换状态（下载 → 进度 → 下载过了）100ms，新图标 scale .5 + 4px 模糊进来（配方 c7），
@@ -1953,6 +1955,7 @@ svg { display: block; flex: none; }
   }
   function scanNative() {
     if (!site || !site.slots) return;
+    scanTools();
     let list = [];
     if (S.inj) { try { list = site.slots(document) || []; } catch { list = []; } }
     const live = new Set();
@@ -1961,7 +1964,9 @@ svg { display: block; flex: none; }
       live.add(s.bar);
       let nb = natives.get(s.bar);
       if (!nb) { nb = nbMake(s); natives.set(s.bar, nb); }
-      nbPlace(nb, s);
+      // 同一排里有「做成图片」：下载排在它前面（书签、下载、做成图片、分享）。两个都按「排在谁前面」放，不会互相挤来挤去
+      const t = tools.get(s.bar);
+      nbPlace(nb, t && t.host.parentElement === s.parent ? { ...s, before: t.host } : s);
       Object.assign(nb, { s, v: s.videos[0] || null, multi: !!s.multi, unsure: !!s.unsure, align: s.align, side: s.side, image: !!s.image, noteBox: s.box || null });
       if (DEBUG) nb.host.dataset.captaeStyle = `${s.style}|${s.side || ''}|${s.align || ''}`;
       if (!s.multi) for (const v of s.videos) cov.add(v);
@@ -1979,6 +1984,46 @@ svg { display: block; flex: none; }
       nb.host.remove();
       natives.delete(bar);
     }
+  }
+  /** X 操作栏里的「做成图片」（站点模块的 toolSlots）：和下载按钮一样放在网站自己的 DOM 里、样子照旁边的按钮（只有图标，鼠标停上去有提示），
+   *  一直在那一排里，没有进场动画；点了和原来浮出来的胶囊一样，右下角开帖子图片的卡片（xImage）。设置里关掉「在网页上显示下载按钮」时一起收起 */
+  function scanTools() {
+    if (!site.toolSlots) return;
+    let list = [];
+    if (S.inj) { try { list = site.toolSlots(document) || []; } catch { list = []; } }
+    const live = new Set(), posts = new Set();
+    for (const s of list) {
+      const id = postId(s.post);
+      if (!id) continue;
+      live.add(s.bar);
+      posts.add(s.post);
+      let t = tools.get(s.bar);
+      if (!t) { t = toolMake(); tools.set(s.bar, t); }
+      t.post = s.post;
+      nbPlace(t, s);
+      nbTheme(t, s);
+      if (DEBUG) t.host.dataset.captaePost = id;
+    }
+    toolPosts = posts;
+    for (const [bar, t] of tools) {
+      if (live.has(bar)) continue;
+      t.host.remove();
+      tools.delete(bar);
+    }
+  }
+  function toolMake() {
+    const host = document.createElement('captae-ximg');
+    const sr = host.attachShadow({ mode: 'closed' });
+    const st = document.createElement('style');
+    st.textContent = NB_BASE + (site.CSS || '');
+    const say = tr('把这条帖子做成图片');
+    const btn = h('button', { class: 'b x', attrs: { type: 'button', 'aria-label': say, title: say } }, h('span', { class: 'ico' }, icon('image', 19, 2)));
+    sr.append(st, btn);
+    const t = { host, btn, post: null };
+    // X 点帖子任何地方都会打开帖子页：网站收不到我们按钮上的点击和按键
+    for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'keydown', 'keyup']) btn.addEventListener(ev, stopEv);
+    btn.addEventListener('click', () => { if (t.post) xImage(t.post); });
+    return t;
   }
   /** 下载卡片收到的任务进度 → 这条帖子的按钮上的进度环；下完了重新查「下载过了」 */
   function postJob(url, j) {
@@ -2233,7 +2278,10 @@ svg { display: block; flex: none; }
       }
       if (!target && onX) {
         const a = document.elementFromPoint(pt.x, pt.y)?.closest?.('article');
-        if (a && postId(a)) { target = a; kind = 'ximg'; }
+        // 操作栏里已经有「做成图片」的帖子（连同它引用的帖子）不再浮出胶囊；找不到操作栏的照旧浮出来
+        let top = a;
+        while (top && top.parentElement?.closest('article')) top = top.parentElement.closest('article');
+        if (a && postId(a) && !toolPosts.has(top)) { target = a; kind = 'ximg'; }
       }
     }
     clearTimeout(tool.intent);
