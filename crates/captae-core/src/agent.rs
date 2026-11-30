@@ -215,6 +215,31 @@ pub const TOOLS: &[ToolDef] = &[
         },
     },
     ToolDef {
+        name: "search_cues",
+        label: crate::tr_key!("搜字幕里说的话"),
+        description: "Search what is said in the subtitles of the user's library. Returns the items that say it, newest first, and for each one up to `per` matching lines with start and end times in seconds. Only items that already have subtitles in Captae are searched (generate them with the subtitle tool). Use get_cues for all lines of one item, and trim to cut a clip around a line.",
+        read_only: true,
+        schema: || {
+            json!({"type": "object", "properties": {
+                "q": {"type": "string", "description": "Words to look for in the subtitles"},
+                "per": {"type": "integer", "default": 3, "maximum": 20, "description": "Matching lines to return per item"},
+                "limit": {"type": "integer", "default": 10, "maximum": 50, "description": "Items to return"}
+            }, "required": ["q"]})
+        },
+    },
+    ToolDef {
+        name: "get_cues",
+        label: crate::tr_key!("读一条素材的逐句字幕"),
+        description: "Get the timed subtitles of one library item: one entry per line with start and end in seconds. Without `lang`, returns the original language (not a translation). `langs` lists the languages Captae has for it. Empty when the item has no subtitles yet (generate them with the subtitle tool).",
+        read_only: true,
+        schema: || {
+            json!({"type": "object", "properties": {
+                "asset_id": {"type": "integer"},
+                "lang": {"type": "string", "description": "Language code, such as en or zh"}
+            }, "required": ["asset_id"]})
+        },
+    },
+    ToolDef {
         name: "library_categories",
         label: crate::tr_key!("查看素材库的分类"),
         description: "List the categories of the user's library (like folders: each item is in at most one), with how many items each has and how many are uncategorized.",
@@ -780,6 +805,27 @@ async fn dispatch(core: &Core, client: &str, name: &str, a: &Value, adv: bool) -
             let (items, total) = core.lib.query(&q)?;
             let (cats, _) = core.lib.categories()?;
             Ok(json!({"count": total, "items": items.iter().map(|x| asset_json(x, &cats)).collect::<Vec<_>>()}))
+        }
+        "search_cues" => {
+            let q = s(a, "q").filter(|q| !q.trim().is_empty()).ok_or_else(|| anyhow!("BAD_ARGS: {}", tr!("需要 {name}", name = "q")))?;
+            let per = a.get("per").and_then(Value::as_u64).unwrap_or(3).clamp(1, 20) as usize;
+            let limit = a.get("limit").and_then(Value::as_u64).unwrap_or(10).clamp(1, 50) as usize;
+            let r = core.lib.search_cues(&q, per, limit)?;
+            let (cats, _) = core.lib.categories()?;
+            Ok(json!({
+                "lines": r.total,
+                "items": r.assets,
+                "results": r.groups.iter().map(|g| json!({"item": asset_json(&g.asset, &cats), "lines": g.lines, "more_lines": g.more})).collect::<Vec<_>>()
+            }))
+        }
+        "get_cues" => {
+            let id = a.get("asset_id").and_then(Value::as_i64).ok_or_else(|| anyhow!("BAD_ARGS: {}", tr!("需要 {name}", name = "asset_id")))?;
+            if core.lib.get(id)?.is_none() {
+                bail!(tr!("素材库里没有 id 为 {id} 的素材", id = id));
+            }
+            let (lang, cues) = core.lib.cues(id, s(a, "lang").as_deref())?;
+            let langs: Vec<String> = core.lib.cue_langs(id)?.into_iter().map(|x| x.0).collect();
+            Ok(json!({"asset_id": id, "lang": lang, "langs": langs, "cues": cues}))
         }
         "library_categories" => {
             let (cats, none) = core.lib.categories()?;

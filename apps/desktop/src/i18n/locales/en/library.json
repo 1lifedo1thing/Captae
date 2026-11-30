@@ -465,5 +465,31 @@
   "都分好类了": "Everything is filed",
   "没有未分类的素材": "No uncategorized items",
   "这个分类里还没有素材": "Nothing in this category yet",
-  "在素材详情里可以把素材放进这个分类": "You can move items here from their details"
+  "在素材详情里可以把素材放进这个分类": "You can move items here from their details",
+  "字幕里说到的": "Said in subtitles",
+  "字幕里说到「{q}」的": "Lines that say “{q}”",
+  "{n}句": {
+    "one": "{n} line",
+    "other": "{n} lines"
+  },
+  "拼成一段 · {n}句": {
+    "one": "Join into one clip · {n} line",
+    "other": "Join into one clip · {n} lines"
+  },
+  "剪出这一句": "Cut out this line",
+  "正在拼成一段": "Joining into one clip",
+  "正在剪出这一句": "Cutting out this line",
+  "没剪成": "Couldn't cut it",
+  "选这一句": "Select this line",
+  "从这里开始播": "Play from here",
+  "这条里还有{n}句": {
+    "one": "{n} more line in this one",
+    "other": "{n} more lines in this one"
+  },
+  "显示全部{n}个素材": {
+    "one": "Show all {n} item",
+    "other": "Show all {n} items"
+  },
+  "进度在素材卡片上，好了以后放在原素材下面": "Progress shows on the item's card. It goes under the original when it's done",
+  "剪好了": "Clip is ready"
 }

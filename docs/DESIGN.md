@@ -335,6 +335,25 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   多视频的帖子：插件认出网页上是哪一个时带 `playlist_item`（`ShareOpts`，插件 → 宿主 → 本机接口一路带过来），只下、只发那一个（这时不按帖子地址找素材库里已有的，同一条帖子的几个视频记的是同一个地址）；
   没带第几个、读回来又是列表时（工具栏面板、右键菜单那两条路不比对），把停在「选条目」的下载任务取消、从列表里去掉，报「这条帖子里有 N 个视频，不知道要发给 AI 的是哪一个」（原来报「视频没有下载成功」，还留下一条任务）。
 
+### 6.0 逐句字幕和搜台词（`library.rs` 的 cues、`subtitle.rs` 的 store_cues / cut_lines / backfill_cues，2026-11-30，参考 sdown）
+
+- **表**：`cues(asset_id, lang, src, start_ms, end_ms, text)`，每条素材每种语言一份；`src` 是 platform 网站字幕 / whisper 本地识别 / translated 翻译出来的 / file 旁边已有的字幕文件。
+  全文检索 `cues_fts` 是外部内容的 FTS5（trigram，文字只存一份，sdown 同一段字存了 4 份），插入、删除、更新三个触发器同步；删素材时外键连带删、触发器删索引。
+  表和触发器写在 SCHEMA 里（`CREATE … IF NOT EXISTS`），旧库打开时就有；旧版 Captae 不认识这两张表也照样能读写（删素材时触发器照样跑）。
+- **写入**：`subtitle::run`（素材库「生成字幕」：原文一份，翻译了的话译文另一份，语言是翻译的目标）、`from_url`（插件下的字幕，素材库里有这个视频时；同样原文、译文各一份）、`share.rs`（发给 AI 时取的文字稿）。
+  `assets.transcript` 照旧写纯文字（素材库的全文检索、发给模型的分类材料用它）。写不进逐句字幕只记日志，不算失败。
+- **旧素材回填**（`backfill_cues`）：桌面端启动 30 秒后，有文字稿、还没有逐句的素材（最多 500 条），找旁边的「名.语言.srt / .vtt」读进来；不联网、不跑识别，试过的记 `asset_cache` 的 `cues_backfill`，下次不再找。
+  中间那段要像语言代码（「名.1.5.en.srt」是别的视频的，不认）；重名时的第二份「名.en (2).srt」算 en，同一种语言只读一份。
+- **搜索**（`search_cues` / `search_cues_in`）：3 个字以上全文检索（短语），不到 3 个字（中文两个字的词很常见）退回 LIKE（转义 `%` `_`）。最多看 5000 句，按素材分组、素材按入库时间倒序，每个素材前几句（按时间）、另报还有几句。
+  同一条素材同一时刻原文和译文都搜到时只算一句（原文那句）。可以只搜某一类（素材库顶上的类型筛选是视频、音频时带上；图片、网页不搜）。
+  已知：不到 3 个字的 LIKE 要扫整张表，几十万句的超大素材库里一次一两百毫秒（这期间素材库的锁被占着），一般的库感觉不到；真成问题时再改成只扫最近的一批。
+- **界面**（`pages/library/CueHits.tsx`）：素材库搜索框有字时，网格上面一块「字幕里说到「…」的 · N 句」，按素材分组（封面、标题、来源、最多 3 句），搜到的字加粗（不另上颜色）。
+  点一句：选中这条素材，详情的播放器从那一秒开始播（`Detail.tsx` 的 `seek`：播放器还没挂上、没读到时长时先记着，`loadedmetadata` 再跳；用完清掉，换素材再换回来不会又自己播）。
+  勾选框一直在（看得出能勾）；剪刀有鼠标时悬停才出现（触屏上一直在）。素材库变了（删了、剪出来、生成了字幕）再问一次；网格空、字幕里搜到了时不说「没有找到」。剪出这一句、勾几句「拼成一段」走 `task_cut_lines` → `cut_lines`：每句前后各多 1 秒，精确剪（句子只有几秒，按关键帧切会差好几秒）；
+  几句先各剪进临时目录（`cut-lines-…`，在 `tasks.rs` 的 SCRATCH 里，任务被取消也删）、再按勾的先后拼成一条放在第一句的素材旁边（只支持视频）；进度画在第一句那条素材的卡片上，结果挂在它下面。
+  命令要等剪完才回来：界面点了马上说「正在剪出这一句」，剪好了再说「剪好了 · 查看」。
+- **AI 助手、命令行**：`search_cues`（q、per、limit）、`get_cues`（asset_id、lang；回 lang、langs、cues）；`captae cues search <词>`、`captae cues get <编号> [--lang 语言]`。
+
 ### 6.1 分类和「用 AI 整理」（`categorize.rs`、`llm.rs`，2026-11-28）
 
 - 每条素材最多属于一个分类（像文件夹），另外可以有 AI 加的标签。分类表 `categories`（名字、一句话说明、排序、`by`：ai / user）；`assets` 加 `category_id`（空 = 未分类）、`category_by`（空 = 还没整理过 / ai / user），`tags` 加 `by`（user / ai）。
@@ -365,7 +384,7 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
 
 ## 7. AI 助手（MCP）
 
-工具：`download`、`convert`、`subtitle`、`trim`、`concat`、`library_query`、`library_categories`、`library_set_category`、`library_add_tag`、`preset_run`、`preset_list`、`share_video`。
+工具：`download`、`convert`、`subtitle`、`trim`、`concat`、`library_query`、`search_cues`、`get_cues`（6.0）、`library_categories`、`library_set_category`、`library_add_tag`、`preset_run`、`preset_list`、`share_video`。
 AI 助手不用 Captae 里填的模型：它自己就是模型，可以用 `library_categories`、`library_set_category` 替用户整理（放进去的算用户亲手放的，见 6.1）。
 AI 访问关掉时 `tools/list` 返回空列表，单独关掉的工具不出现；设置变化时发 `notifications/tools/list_changed`。每个 MCP 进程把客户端名称和心跳写进 `<数据目录>/mcp_clients/`，
 AI 助手页据此显示「已连接 · Claude Desktop · 2 分钟前用过」。工具名只用小写字母和下划线，界面上显示成 `captae.library.query` 这种样子。

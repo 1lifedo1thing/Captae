@@ -30,6 +30,7 @@ import { Topbar } from "@/shell/Topbar";
 import { moveToTrash, openFile, removeFromLibrary, TRASH, trash, useOps } from "./library/act";
 import { BatchBar } from "./library/Batch";
 import { fetchAsset, knownAsset, useHidden, useLibrary } from "./library/data";
+import { CueHits } from "./library/CueHits";
 import { Detail } from "./library/Detail";
 import { GridSkeleton, Tile } from "./library/Grid";
 import { assetMenu, type Tool } from "./library/menu";
@@ -61,6 +62,10 @@ export function Library() {
   /** 这次换选中是键盘触发的：详情直接换，不淡入淡出（配方 e2） */
   const [instant, setInstant] = useState(false);
   const [sheet, setSheet] = useState(false);
+  // 搜台词时点了一句：详情里的播放器从那一秒开始播
+  const [seek, setSeek] = useState<{ id: number; at: number; n: number } | null>(null);
+  // 字幕里搜到了几句：网格是空的、字幕里搜到了时不说「没有找到」
+  const [cueN, setCueN] = useState(0);
   const [tool, setToolState] = useState<Tool>(() => getPref<Tool>("libTool", "convert"));
   /** 从菜单里点了某个处理：详情里「处理」那一节收着也要打开 */
   const [toolBump, setToolBump] = useState(0);
@@ -596,7 +601,7 @@ export function Library() {
         ))}
       </div>
     </ContextMenu>
-  ) : (
+  ) : filters.q && cueN > 0 ? null : (
     <div className="cp-listempty">
       <EmptyState
         bare
@@ -631,6 +636,8 @@ export function Library() {
         onOpenAsset={selectById}
         openTools={toolBump}
         onClose={onClose}
+        seek={seek}
+        onSeeked={() => setSeek(null)}
       />
     );
 
@@ -660,6 +667,22 @@ export function Library() {
                 }}
               />
             </div>
+          )}
+          {filters.q && (
+            <CueHits
+              q={filters.q}
+              kind={filters.kind}
+              onCount={setCueN}
+              onOpen={(a) => {
+                selectById(a.id);
+                setSheet(true);
+              }}
+              onPlay={(a, at) => {
+                selectById(a.id);
+                setSheet(true);
+                setSeek({ id: a.id, at, n: Date.now() });
+              }}
+            />
           )}
           {grid}
           {hasMore && (

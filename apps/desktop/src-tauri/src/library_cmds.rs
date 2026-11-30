@@ -37,6 +37,46 @@ pub fn library_get(handle: tauri::AppHandle, app: State<App>, id: i64) -> R<Opti
     Ok(a)
 }
 
+/// 搜台词（素材库搜索时网格上面的「字幕里说到的」）：哪些素材的哪几句里有这几个字，每个素材前 per 句。
+/// 这些素材所在的文件夹放行（封面、点了从那一秒播）。异步命令：不在主线程上查库
+#[tauri::command]
+pub async fn library_cues_search(handle: tauri::AppHandle, app: State<'_, App>, q: String, per: Option<usize>, kind: Option<String>) -> R<Value> {
+    // kind：素材库顶上的类型筛选（视频 / 音频）；别的类型没有字幕，界面不来问
+    let kind = kind.filter(|k| k == "video" || k == "audio");
+    let r = app.core.lib.search_cues_in(&q, kind.as_deref(), per.unwrap_or(3).clamp(1, 20), 50).map_err(e)?;
+    crate::asset_scope::allow_assets(&handle, r.groups.iter().map(|g| &g.asset));
+    Ok(json!(r))
+}
+
+/// 某条素材的逐句字幕（lang 不给时取原文那一份）：{lang, langs, cues}
+#[tauri::command]
+pub async fn library_cues(app: State<'_, App>, id: i64, lang: Option<String>) -> R<Value> {
+    let (l, cues) = app.core.lib.cues(id, lang.as_deref()).map_err(e)?;
+    let langs: Vec<String> = app.core.lib.cue_langs(id).map_err(e)?.into_iter().map(|x| x.0).collect();
+    Ok(json!({"lang": l, "langs": langs, "cues": cues}))
+}
+
+/// 剪出这一句 / 几句拼成一段（captae_core::subtitle::cut_lines）：进度挂在第一句的素材上，结果放进素材库、挂在它下面
+#[tauri::command]
+pub async fn task_cut_lines(app: State<'_, App>, lines: Vec<captae_core::subtitle::LineCut>) -> R<Value> {
+    let Some(first) = lines.first().map(|l| l.id) else {
+        return Err(tr!("没有选句子"));
+    };
+    let core = app.core.clone();
+    let title = if lines.len() > 1 { tr!("拼成一段（{n} 句）", n = lines.len()) } else { tr!("剪出这一句") };
+    let c2 = core.clone();
+    let out = core
+        .run_task("trim", title, Some(first), |rep| async move {
+            let o = captae_core::subtitle::cut_lines(&c2, &lines, |x| rep.pct(x)).await?;
+            Ok(json!(o))
+        })
+        .await
+        .map_err(e)?;
+    let out: PathBuf = serde_json::from_value(out).map_err(e)?;
+    let nid = core.import_file(&out, Some(first), None).await.map_err(e)?;
+    Ok(json!({"path": out, "assetId": nid}))
+}
+
 /// 下载页输入框：这个链接素材库里有没有（「素材库里已有 · 打开」）。和插件的「下载过了」同一套规则（native_host::check）：
 /// 录直播、只下一段、存的网页和整站不算；只查库、不联网
 /// 异步命令：Tauri 的同步命令在主线程上跑，素材库被别的写入占着锁时会卡住窗口（输入框每停 300ms 就问一次）

@@ -384,6 +384,7 @@ pub async fn from_url(core: &Core, o: UrlSubs, on: impl Fn(f64, &str)) -> Result
         bail!(tr!("网站字幕是空的"));
     }
     let mut lang = o.code.clone();
+    let orig = (lang.clone(), cues.clone());
     if o.translate {
         on(0.3, &tr!("正在翻译字幕…"));
         cues = translate(core, &cues, translate_target()).await?;
@@ -409,6 +410,11 @@ pub async fn from_url(core: &Core, o: UrlSubs, on: impl Fn(f64, &str)) -> Result
     let txt = to_txt(&cues);
     if let Some(a) = &asset {
         core.lib.set_transcript(a.id, &txt)?;
+        // 逐句字幕：原文一份；翻译了的话译文另一份
+        store_cues(core, a.id, &orig.0, "platform", &orig.1);
+        if o.translate {
+            store_cues(core, a.id, &lang, "translated", &cues);
+        }
         core.emit(crate::model::Event::Library);
     }
     let short: String = txt.chars().take(200_000).collect();
@@ -573,8 +579,14 @@ pub async fn run(core: &Core, asset_id: i64, url: &str, media: &Path, o: &SubOpt
             }
         },
     };
+    // 逐句字幕（搜台词）：原文存一份；翻译了的话译文另存一份（语言是翻译的目标）
+    store_cues(core, asset_id, &lang, if source == "platform" { "platform" } else { "whisper" }, &cues);
     let cues = match &o.translate_to {
-        Some(to) => translate(core, &cues, to).await?,
+        Some(to) => {
+            let t = translate(core, &cues, to).await?;
+            store_cues(core, asset_id, to, "translated", &t);
+            t
+        }
         None => cues,
     };
     let (body, ext) = render(&cues, &o.format)?;
@@ -592,9 +604,205 @@ pub async fn run(core: &Core, asset_id: i64, url: &str, media: &Path, o: &SubOpt
     Ok(SubResult { path: out, source, language: Some(lang).filter(|l| !l.is_empty()), cues: cues.len(), list: cues })
 }
 
+/// 逐句字幕写进素材库（搜台词用，library.rs 的 cues 表）。写不进去只记一行日志：字幕文件已经写好了，不因为这个算失败
+pub fn store_cues(core: &Core, asset_id: i64, lang: &str, src: &str, cues: &[Cue]) {
+    if let Err(e) = core.lib.set_cues(asset_id, lang, src, cues) {
+        tracing::warn!("逐句字幕没写进素材库（素材 {asset_id}）：{e:#}");
+    }
+}
+
+/// 搜台词时选的一句：哪条素材、这一句的起止（秒）
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct LineCut {
+    pub id: i64,
+    pub start: f64,
+    pub end: f64,
+}
+
+/// 剪出这一句 / 几句拼成一段（搜台词，2026-11-30）。每句前后各多留 1 秒；精确剪（重新编码）：句子只有几秒，按关键帧切会差好几秒。
+/// 一句：剪出来放在原素材旁边（和「剪辑」一样）。几句：每句先剪进临时目录，再按给的先后拼成一条，放在第一句的素材旁边；
+/// 拼接只支持视频（声音一句一句剪）。临时的片段做完就删。回结果文件
+pub async fn cut_lines(core: &Core, lines: &[LineCut], mut on: impl FnMut(f64)) -> Result<PathBuf> {
+    if lines.is_empty() {
+        bail!(tr!("没有选句子"));
+    }
+    let tools = core.toolbox();
+    let mut srcs = vec![];
+    for l in lines {
+        let a = core.lib.get(l.id)?.ok_or_else(|| anyhow!(tr!("找不到这个素材，可能已经从素材库里移除了")))?;
+        if !a.exists {
+            bail!(tr!("「{title}」的文件已经不在了", title = a.title));
+        }
+        if l.end <= l.start {
+            bail!(tr!("结束时间要晚于开始时间"));
+        }
+        srcs.push((a, l.clone()));
+    }
+    let opts = |l: &LineCut| crate::ffmpeg::TrimOpts { start: (l.start - 1.0).max(0.0), end: l.end + 1.0, mute: false, precise: true, scale_height: None, bitrate_kbps: None, replace_audio: None };
+    if srcs.len() == 1 {
+        let (a, l) = &srcs[0];
+        return crate::ffmpeg::trim(&tools, &a.path, &opts(l), None, vec![], on).await;
+    }
+    if srcs.iter().any(|(a, _)| a.kind != "video") {
+        bail!(tr!("拼成一段只支持视频；声音可以一句一句剪"));
+    }
+    let work = core.paths.work.join(format!("cut-lines-{}", crate::util::now_ms()));
+    tokio::fs::create_dir_all(&work).await?;
+    // 任务被取消（future 被丢掉）时下面的 remove_dir_all 走不到：守卫离开作用域时删
+    let _g = crate::tasks::Scratch::new(&work);
+    let n = srcs.len() as f64;
+    let res = async {
+        let mut parts = vec![];
+        for (k, (a, l)) in srcs.iter().enumerate() {
+            let p = crate::ffmpeg::trim(&tools, &a.path, &opts(l), Some(&work), vec![], |x| on((k as f64 + x) / n * 0.7)).await?;
+            parts.push(p);
+        }
+        let dir = srcs[0].0.path.parent().map(Path::to_path_buf).unwrap_or_else(|| core.paths.movies.clone());
+        crate::ffmpeg::concat(&tools, &parts, Some(&dir), |x| on(0.7 + x * 0.3)).await
+    }
+    .await;
+    let _ = tokio::fs::remove_dir_all(&work).await;
+    res
+}
+
+/// 旧素材回填逐句字幕（2026-11-30）：有文字稿、还没有逐句的素材，找它旁边已有的「名.语言.srt / .vtt」读进来。
+/// 不联网、不跑识别；一次最多 limit 条；试过的记一笔（asset_cache 的 cues_backfill），找不到字幕文件的下次也不再找。回填了几条
+pub async fn backfill_cues(core: &Core, limit: usize) -> usize {
+    let list = match core.lib.without_cues(limit) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!("逐句字幕回填：读素材库失败：{e:#}");
+            return 0;
+        }
+    };
+    let mut n = 0;
+    for a in list {
+        let _ = core.lib.cache_set(a.id, "cues_backfill", "1");
+        let (Some(dir), Some(stem)) = (a.path.parent(), a.path.file_stem().map(|s| s.to_string_lossy().to_string())) else { continue };
+        let Ok(mut rd) = tokio::fs::read_dir(dir).await else { continue };
+        let mut found: Vec<(String, PathBuf)> = vec![];
+        while let Ok(Some(e)) = rd.next_entry().await {
+            let name = e.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            if !(lower.ends_with(".srt") || lower.ends_with(".vtt")) || !name.starts_with(&format!("{stem}.")) {
+                continue;
+            }
+            // 「名.语言.srt」里的语言；「名.srt」没有语言
+            let mid = name.get(stem.len() + 1..name.len().saturating_sub(4)).unwrap_or("");
+            // 「名.en (2).srt」（重名时的第二份）算 en；中间那段不像语言代码（「Ep.1.5.en.srt」配「Ep.1.mp4」）的不认
+            let mid = mid.split(" (").next().unwrap_or("").trim();
+            let looks_lang = mid.is_empty() || (mid.len() <= 16 && mid.split(['-', '_']).all(|p| !p.is_empty() && p.len() <= 8 && p.chars().all(|c| c.is_ascii_alphanumeric())) && mid.chars().next().is_some_and(|c| c.is_ascii_alphabetic()));
+            if !looks_lang || found.iter().any(|(l, _)| l == mid) {
+                continue;
+            }
+            found.push((mid.to_string(), e.path()));
+        }
+        found.sort();
+        let mut any = false;
+        for (lang, path) in found {
+            let Ok(text) = tokio::fs::read_to_string(&path).await else { continue };
+            let cues = parse(&text);
+            if cues.is_empty() {
+                continue;
+            }
+            store_cues(core, a.id, &lang, "file", &cues);
+            any = true;
+        }
+        if any {
+            n += 1;
+        }
+    }
+    if n > 0 {
+        tracing::info!("逐句字幕回填了 {n} 条素材");
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 剪出这一句、几句拼成一段（本机有 ffmpeg 时真的剪；没有就跳过）
+    #[tokio::test]
+    async fn cut_one_line_and_join_lines() {
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("没有 ffmpeg，跳过");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths::portable(&dir.path().join("home"));
+        paths.ensure().unwrap();
+        let core = Core::open(crate::queue::Options { paths, sidecar_dir: None, restore: false }).await.unwrap();
+        let mk = |name: &str, color: &str| {
+            let p = dir.path().join(name);
+            let ok = std::process::Command::new("ffmpeg")
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", &format!("color=c={color}:s=320x180:r=25:d=8"), "-f", "lavfi", "-i", "sine=f=440:d=8"])
+                .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+                .arg(&p)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+            p
+        };
+        let a = mk("a.mp4", "red");
+        let b = mk("b.mp4", "blue");
+        let ia = core.lib.add(&crate::library::NewAsset { kind: "video".into(), title: "a".into(), path: a.clone(), ..Default::default() }).unwrap();
+        let ib = core.lib.add(&crate::library::NewAsset { kind: "video".into(), title: "b".into(), path: b, ..Default::default() }).unwrap();
+        let tools = core.toolbox();
+        // 一句 2–3 秒：前后各多 1 秒，剪出 1–4 秒，放在原素材旁边
+        let one = cut_lines(&core, &[LineCut { id: ia, start: 2.0, end: 3.0 }], |_| {}).await.unwrap();
+        assert_eq!(one.parent(), a.parent());
+        let d = crate::ffmpeg::probe(&tools, &one).await.unwrap().duration.unwrap_or(0.0);
+        assert!((d - 3.0).abs() < 0.3, "一句剪出来 {d} 秒");
+        // 两句拼成一段：3 + 3 秒，临时片段删掉
+        let two = cut_lines(&core, &[LineCut { id: ib, start: 5.0, end: 6.0 }, LineCut { id: ia, start: 2.0, end: 3.0 }], |_| {}).await.unwrap();
+        let d = crate::ffmpeg::probe(&tools, &two).await.unwrap().duration.unwrap_or(0.0);
+        assert!((d - 6.0).abs() < 0.5, "两句拼起来 {d} 秒");
+        assert!(std::fs::read_dir(&core.paths.work).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("cut-lines-")));
+        // 结束早于开始、找不到的素材：报错
+        assert!(cut_lines(&core, &[LineCut { id: ia, start: 3.0, end: 2.0 }], |_| {}).await.is_err());
+        assert!(cut_lines(&core, &[LineCut { id: 999, start: 1.0, end: 2.0 }], |_| {}).await.is_err());
+    }
+
+    /// 旧素材回填逐句字幕：旁边的「名.语言.srt」读进来；找不到字幕文件的也记一笔，下次不再找
+    #[tokio::test]
+    async fn backfill_from_sidecar_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths::portable(&dir.path().join("home"));
+        paths.ensure().unwrap();
+        let core = Core::open(crate::queue::Options { paths, sidecar_dir: None, restore: false }).await.unwrap();
+        let media = dir.path().join("clip.mp4");
+        std::fs::write(&media, b"x").unwrap();
+        std::fs::write(dir.path().join("clip.en.srt"), "1\n00:00:01,000 --> 00:00:02,500\nhello rabbit\n\n2\n00:00:05,000 --> 00:00:06,000\nbye\n").unwrap();
+        std::fs::write(dir.path().join("clip-other.zh.srt"), "1\n00:00:01,000 --> 00:00:02,000\n别的文件\n").unwrap();
+        // 重名时的第二份「名.en (2).srt」算 en、不再读一份；「名.1.5.en.srt」（别的视频）不认
+        std::fs::write(dir.path().join("clip.en (2).srt"), "1\n00:00:01,000 --> 00:00:02,000\nduplicate\n").unwrap();
+        std::fs::write(dir.path().join("clip.1.5.en.srt"), "1\n00:00:01,000 --> 00:00:02,000\nother episode\n").unwrap();
+        let id = core.lib.add(&crate::library::NewAsset { kind: "video".into(), title: "clip".into(), path: media.clone(), ..Default::default() }).unwrap();
+        core.lib.set_transcript(id, "hello rabbit bye").unwrap();
+        // 「名.srt」（没有语言那一段）也认，语言是空的
+        let plain = dir.path().join("plain.mp4");
+        std::fs::write(&plain, b"x").unwrap();
+        std::fs::write(dir.path().join("plain.srt"), "1\n00:00:03,000 --> 00:00:04,000\nplain line\n").unwrap();
+        let id3 = core.lib.add(&crate::library::NewAsset { kind: "video".into(), title: "plain".into(), path: plain, ..Default::default() }).unwrap();
+        core.lib.set_transcript(id3, "plain line").unwrap();
+        let lonely = dir.path().join("lonely.mp4");
+        std::fs::write(&lonely, b"x").unwrap();
+        let id2 = core.lib.add(&crate::library::NewAsset { kind: "video".into(), title: "lonely".into(), path: lonely, ..Default::default() }).unwrap();
+        core.lib.set_transcript(id2, "没有字幕文件").unwrap();
+        assert_eq!(backfill_cues(&core, 10).await, 2);
+        assert_eq!(core.lib.cues(id3, None).unwrap().1[0].text, "plain line");
+        let (lang, cues) = core.lib.cues(id, None).unwrap();
+        assert_eq!((lang.as_str(), cues.len(), cues[0].start, cues[0].end), ("en", 2, 1.0, 2.5));
+        assert_eq!(core.lib.search_cues("rabbit", 3, 10).unwrap().total, 1);
+        assert_eq!(core.lib.cue_langs(id).unwrap().len(), 1);
+        assert_eq!(core.lib.search_cues("duplicate", 3, 10).unwrap().total + core.lib.search_cues("episode", 3, 10).unwrap().total, 0);
+        // 别人的字幕文件（名字前缀不一样）不算；第二次什么都不做
+        assert_eq!(core.lib.cues(id2, None).unwrap().1.len(), 0);
+        assert_eq!(backfill_cues(&core, 10).await, 0);
+        assert!(core.lib.without_cues(10).unwrap().is_empty());
+    }
 
     /// 集成和收尾第 3 项：语音识别跑到一半取消，Python 和它起的子进程（faster-whisper 的工作进程）都要结束，转出来的音频也删掉
     #[tokio::test]

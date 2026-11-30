@@ -465,5 +465,31 @@
   "都分好类了": "Alles ist eingeordnet",
   "没有未分类的素材": "Keine Objekte ohne Kategorie",
   "这个分类里还没有素材": "Noch nichts in dieser Kategorie",
-  "在素材详情里可以把素材放进这个分类": "In den Objektdetails kannst du Objekte hierher verschieben"
+  "在素材详情里可以把素材放进这个分类": "In den Objektdetails kannst du Objekte hierher verschieben",
+  "字幕里说到的": "In Untertiteln gesagt",
+  "字幕里说到「{q}」的": "Zeilen mit „{q}“",
+  "{n}句": {
+    "one": "{n} Zeile",
+    "other": "{n} Zeilen"
+  },
+  "拼成一段 · {n}句": {
+    "one": "Zu einem Clip zusammenfügen · {n} Zeile",
+    "other": "Zu einem Clip zusammenfügen · {n} Zeilen"
+  },
+  "剪出这一句": "Diese Zeile ausschneiden",
+  "正在拼成一段": "Wird zu einem Clip zusammengefügt",
+  "正在剪出这一句": "Diese Zeile wird ausgeschnitten",
+  "没剪成": "Konnte nicht ausgeschnitten werden",
+  "选这一句": "Diese Zeile auswählen",
+  "从这里开始播": "Ab hier abspielen",
+  "这条里还有{n}句": {
+    "one": "Noch {n} Zeile in diesem Eintrag",
+    "other": "Noch {n} Zeilen in diesem Eintrag"
+  },
+  "显示全部{n}个素材": {
+    "one": "{n} Eintrag anzeigen",
+    "other": "Alle {n} Einträge anzeigen"
+  },
+  "进度在素材卡片上，好了以后放在原素材下面": "Der Fortschritt steht auf der Karte des Eintrags. Danach liegt der Clip unter dem Original",
+  "剪好了": "Clip ist fertig"
 }

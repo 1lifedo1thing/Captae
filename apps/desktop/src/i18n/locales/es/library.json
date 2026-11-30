@@ -468,5 +468,31 @@
   "都分好类了": "Todo está clasificado",
   "没有未分类的素材": "No hay elementos sin categoría",
   "这个分类里还没有素材": "Aún no hay nada en esta categoría",
-  "在素材详情里可以把素材放进这个分类": "Puedes mover elementos aquí desde sus detalles"
+  "在素材详情里可以把素材放进这个分类": "Puedes mover elementos aquí desde sus detalles",
+  "字幕里说到的": "Dicho en los subtítulos",
+  "字幕里说到「{q}」的": "Líneas que dicen “{q}”",
+  "{n}句": {
+    "one": "{n} línea",
+    "other": "{n} líneas"
+  },
+  "拼成一段 · {n}句": {
+    "one": "Unir en un clip · {n} línea",
+    "other": "Unir en un clip · {n} líneas"
+  },
+  "剪出这一句": "Recortar esta línea",
+  "正在拼成一段": "Uniendo en un clip",
+  "正在剪出这一句": "Recortando esta línea",
+  "没剪成": "No se pudo recortar",
+  "选这一句": "Seleccionar esta línea",
+  "从这里开始播": "Reproducir desde aquí",
+  "这条里还有{n}句": {
+    "one": "{n} línea más en este elemento",
+    "other": "{n} líneas más en este elemento"
+  },
+  "显示全部{n}个素材": {
+    "one": "Mostrar el elemento ({n})",
+    "other": "Mostrar los {n} elementos"
+  },
+  "进度在素材卡片上，好了以后放在原素材下面": "El progreso aparece en la tarjeta del elemento. Cuando termine, irá debajo del original",
+  "剪好了": "El clip está listo"
 }

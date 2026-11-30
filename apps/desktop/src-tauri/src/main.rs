@@ -634,6 +634,16 @@ fn main() {
                     captae_core::categorize::sweep(&c).await;
                 });
             }
+            // 旧素材回填逐句字幕（搜台词，2026-11-30）：启动 30 秒后，把有文字稿、旁边有 .srt / .vtt 的读进来，一次最多 500 条，不联网
+            {
+                let c = core.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    if captae_core::subtitle::backfill_cues(&c, 500).await > 0 {
+                        c.emit_library();
+                    }
+                });
+            }
             // core 事件 → 页面
             let mut rx = core.subscribe();
             let h = app.handle().clone();
@@ -871,7 +881,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             boot, set_settings, set_presets, preset_check, take_sniffed, library_count, add_job, job_action, set_variant, pause_all, resume_all,
             reveal, open_path, copy_text, read_clipboard, clip_ask::clip_check, media_server::media_src, choose_save_dir, save_dir_label, window_ctl, library_query, library_tags,
             task_convert, task_subtitle, task_trim, js_log, deps_status, open_url, install_whisper, extension_path, extension_install_help,
-            library_cmds::library_get, library_cmds::library_find_url, library_cmds::library_remove, library_cmds::library_trash, library_cmds::library_share,
+            library_cmds::library_get, library_cmds::library_find_url, library_cmds::library_cues_search, library_cmds::library_cues, library_cmds::task_cut_lines, library_cmds::library_remove, library_cmds::library_trash, library_cmds::library_share,
             library_cmds::library_frames, library_cmds::library_waveform, library_cmds::subtitle_tracks, library_cmds::pick_audio_file,
             library_cmds::task_concat, library_cmds::site_open, library_cmds::site_project_dir, library_cmds::site_open_project, library_cmds::site_snapshot,
             category_cmds::library_categories, category_cmds::category_save, category_cmds::category_delete, category_cmds::category_merge,
