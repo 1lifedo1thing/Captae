@@ -386,6 +386,11 @@ scripts/render-dmg-background.sh              # 改了安装包窗口的背景�
 - 0.3.0 以后、还没发版的（2026-11-29）：macOS 版附带的 aria2c 改成从源码编（issue #3：0.3.0 带的 Homebrew 版只能在 macOS 26 以上运行，15.7.8 上一启动就报 `Symbol not found: _pipe2`）；
   Info.plist 的最低系统从 Tauri 默认的 10.13 改成 12.0（附带的 ffmpeg、deno 本来就要求 12.0）。发下一版时注意：macOS 11 上装着 0.3.0 的人收到应用内更新以后会打不开
   （更新不看系统版本），Release 说明里写一句；aria2 静态链接的库和 Linux 版是同一组，源码地址写在 `licenses/aria2/SOURCE.md`，源码包照旧只附 aria2 本身。
+- 2026-11-30 发布了 v0.4.0：https://github.com/sol1560/Captae/releases/tag/v0.4.0 （标签指向 76784d4；dmg、Windows 安装程序、deb、AppImage，四个平台的更新包和 `.sig`、`latest.json`，
+  4 个 GPL 源码包（附带程序版本没变，沿用 0.2.0 / 0.3.0 的）、SHA256SUMS.txt，共 15 个文件）。macOS 包用 76784d4 本机打的（公证 0 条提醒、check-bundle 全过），
+  Windows / Linux 是 release-winlinux.yml 46388813227 按标签打的（检查都过，Windows 两条提醒是没签名）；`release-sign-updates.sh v0.4.0 --run 46388813227` 先 `--no-upload` 演练再上传，
+  三个安装包和 CI 日志的 SHA256 对上、四个签名核对过、SHA256SUMS.txt 和本机逐个核对过。发布说明写了 macOS 11 上装着 0.3.0 的先别更新（最低系统改成 12）。
+  测试和修复见上面「0.4.0 发版前的测试和修复」，过程记在维护者本机 `work/release-0.4.0/PLAN.md`。候选分支 `rc/0.4.0` 用完删了。
 - 以后在本地分支 `public-main` 上开发（跟踪公开仓库的 `main`）。旧历史在本地 `round3` 等分支和远端 `archive`（`Captae-archive`），不要推到公开仓库。
 - 发新版：改四处版本号 → macOS 用 `scripts/build-release.sh`（也打出应用内更新用的 `.app.tar.gz` 和签名）→ 推标签、建草稿 Release 传 dmg 和源码包 → 手动运行 `release-winlinux.yml`（填标签、勾上传）
   → `scripts/release-sign-updates.sh <标签>`（签 Windows / Linux 的更新签名、生成 `latest.json`、补 `SHA256SUMS.txt`，见 DESIGN 15.6）→ 发布。点「发布」那一刻，装着 0.3.0 以后版本的用户就会收到更新。
