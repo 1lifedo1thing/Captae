@@ -15,6 +15,9 @@ import {
   Settings02Icon,
   AlertCircleIcon,
   Cancel01Icon,
+  Shield01Icon,
+  SquareLock02Icon,
+  Video02Icon,
 } from "@hugeicons/core-free-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -83,6 +86,8 @@ export function Downloads() {
   const [busy, setBusy] = useState(false);
   const [clip, setClip] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<Job | null>(null);
+  // 微信视频号第一次：先看说明（raw：要下的那段文字，fromClip：剪贴板提示卡上点的）
+  const [chAsk, setChAsk] = useState<{ raw: string; fromClip: boolean } | null>(null);
   /** 窄窗口：详情浮卡开着 */
   const [sheet, setSheet] = useState(false);
 
@@ -226,12 +231,24 @@ export function Downloads() {
     }
   };
 
-  /** 加任务。fromClip：剪贴板提示卡上点的「下载」，不动输入框里的内容 */
-  const submit = async (raw: string, fromClip = false) => {
+  /** 加任务。fromClip：剪贴板提示卡上点的「下载」，不动输入框里的内容。acked：刚看过视频号的说明 */
+  const submit = async (raw: string, fromClip = false, acked = false) => {
     const many = fromClip ? [] : pickLinks(raw.replace(AT, "").trim());
-    if (many.length > 1) return submitMany(many);
+    // 视频号第一次：先看说明，点「我知道了，继续」才下（记在设置里，以后不再问）。一次粘了几条、里面有视频号的也一样
+    const ask = !acked && !getState().settings?.channelsAck;
+    if (many.length > 1) {
+      if (ask && !busyRef.current && many.some((l) => detect(l)?.channels)) {
+        setChAsk({ raw, fromClip });
+        return;
+      }
+      return submitMany(many);
+    }
     const d = detect(many[0] ?? raw.replace(AT, "").trim());
     if (!d || d.unsupported || busyRef.current) return;
+    if (d.channels && ask) {
+      setChAsk({ raw, fromClip });
+      return;
+    }
     busyRef.current = true;
     setBusy(true);
     try {
@@ -369,7 +386,46 @@ export function Downloads() {
   const cj = lastCancel.current;
   // 录直播：取消 = 不要了，录到的删掉；想留下就「停止并保存」
   const cjRec = !!cj && recBusy(cj);
+  // 取消确认和视频号的说明：两个弹窗跟着页面一起放（空页面、列表都放）
   const cancelDialog = (
+    <>
+    <AlertDialog
+      className="cp cp-chask"
+      open={!!chAsk}
+      onOpenChange={(o) => !o && setChAsk(null)}
+      title={t("下载微信视频号之前")}
+      confirmLabel={t("我知道了，继续")}
+      cancelLabel={t("先不下")}
+      onConfirm={() => {
+        const x = chAsk;
+        setChAsk(null);
+        void setSettings({ channelsAck: true }).then(() => x && submit(x.raw, x.fromClip, true));
+      }}
+    >
+      <ul className="cp-chask-list">
+        <li>
+          <Icon icon={SquareLock02Icon} size={16} />
+          <span>
+            <b>{t("会用你的腾讯元宝账号")}</b>
+            {t("视频号只能借元宝来解析分享链接。元宝账号有被封的先例，建议在 Captae 里登录一个不常用的元宝账号。")}
+          </span>
+        </li>
+        <li>
+          <Icon icon={Video02Icon} size={16} />
+          <span>
+            <b>{t("画质是预览档，不是原画")}</b>
+            {t("能拿到的是视频号给分享预览用的那一档，常见 720p。")}
+          </span>
+        </li>
+        <li>
+          <Icon icon={Shield01Icon} size={16} />
+          <span>
+            <b>{t("只下你有权保存的视频")}</b>
+            {t("视频号的视频是加密的，Captae 下完在这台电脑上解开。微信改了做法时可能突然下不了。")}
+          </span>
+        </li>
+      </ul>
+    </AlertDialog>
     <AlertDialog
       className="cp"
       open={!!cancelling}
@@ -391,6 +447,7 @@ export function Downloads() {
             : t("想以后继续下，可以点「暂停」。")}
       </p>
     </AlertDialog>
+    </>
   );
 
   // 第一次画的时候不做淡入；之后空页面和列表互相换的时候淡入 200ms，避免突然跳（配方 1.10「避免突兀变化」）

@@ -127,6 +127,8 @@ const demoSites = (): DemoSite[] => [
   { site: "instagram", name: "Instagram", state: "out", gain: "大部分帖子要登录才能下", note: "大部分帖子要登录才能下" },
   { site: "douyin", name: "抖音", state: "verified", gain: "提示要新的 cookies 时，在网页里打开一次就行", at: new Date(2026, 10, 22, 21, 10).getTime(), note: "验证过" },
   { site: "tiktok", name: "TikTok", state: "out", gain: "年龄限制、私密视频要登录", note: "年龄限制、私密视频要登录" },
+  // 视频号借元宝的登录解析分享链接（core channels.rs）
+  { site: "yuanbao", name: "腾讯元宝", state: "out", gain: "用来下微信视频号。元宝账号有被封的先例，建议用不常用的号", note: "用来下微信视频号。元宝账号有被封的先例，建议用不常用的号" },
 ];
 function demoBar() {
   switch (q.get("bar")) {
@@ -436,6 +438,21 @@ function demoJobs(): Job[] {
             path: "/Users/demo/Pictures/Captae/开放电影海报合集",
             assetId: 119,
             gallery: { n: 12, done: 10, failed: 2 },
+          }),
+        ]
+      : []),
+    // 视频号分享链接，没登录元宝（?ch 时才有）
+    ...(q.has("ch")
+      ? [
+          job({
+            id: 69,
+            title: "weixin.qq.com/sph/AdaU8QsrjC",
+            url: "https://weixin.qq.com/sph/AdaU8QsrjC",
+            state: "failed",
+            phase: "probe",
+            pri: -2,
+            err: "下载微信视频号要先在 Captae 里登录腾讯元宝",
+            fail: { code: "need_login", message: "下载微信视频号要先在 Captae 里登录腾讯元宝", site: "腾讯元宝", action: "login" },
           }),
         ]
       : []),

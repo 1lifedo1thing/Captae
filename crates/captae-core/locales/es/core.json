@@ -370,5 +370,7 @@
   "「{title}」的文件已经不在了": "El archivo de “{title}” ya no está",
   "拼成一段只支持视频；声音可以一句一句剪": "Solo se pueden unir vídeos. El audio se puede recortar línea a línea",
   "找不到 ffprobe，没法读文件信息。重新安装 Captae 可以修好": "No se encuentra ffprobe, así que no se puede leer la información del archivo. Reinstalar Captae debería arreglarlo",
-  "换成普通编码重来": "Se cambió a la codificación normal y se empezó de nuevo"
+  "换成普通编码重来": "Se cambió a la codificación normal y se empezó de nuevo",
+  "腾讯元宝": "Tencent Yuanbao",
+  "用来下微信视频号。元宝账号有被封的先例，建议用不常用的号": "Se usa para descargar de WeChat Channels. Ya se han bloqueado cuentas de Yuanbao, así que usa una que no necesites"
 }

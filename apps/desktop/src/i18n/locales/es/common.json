@@ -41,7 +41,6 @@
   },
   "还要 1 小时以上": "Queda más de una hora",
   "微信视频号": "WeChat Channels",
-  "暂不支持，这次还下不了": "Aún no es compatible",
   "{site} 视频": "Vídeo de {site}",
   "会自动选最清晰的版本": "Elige automáticamente la mejor calidad",
   "在线视频（M3U8）": "Vídeo en streaming (M3U8)",
@@ -227,5 +226,7 @@
     "other": "No se pudieron abrir {n} carpetas"
   },
   "一次最多放 500 个，剩下的再拖一次": "Hasta 500 a la vez. Suelta de nuevo para el resto",
-  "拖进来的东西里没有视频、声音或图片": "Lo que soltaste no tiene vídeos, audio ni imágenes"
+  "拖进来的东西里没有视频、声音或图片": "Lo que soltaste no tiene vídeos, audio ni imágenes",
+  "用你登录的腾讯元宝解析，画质是预览档": "Se lee con tu sesión de Tencent Yuanbao, en calidad de vista previa",
+  "只认分享出来的链接（weixin.qq.com/sph/…）": "Se está leyendo otro enlace de Channels. Este va después"
 }

@@ -65,7 +65,8 @@ On that page you can turn off AI access entirely or turn off individual tools. O
 
 - Web videos go through the bundled [yt-dlp](https://github.com/yt-dlp/yt-dlp) (included in the installer and checked for updates every day), which covers over a thousand sites. After a site changes, yt-dlp may not be able to read it for a while;
   Captae then says “The download engine can't read this site right now” and points you to downloading it on the web page with the browser extension (the extension takes the address of the media playing on the page).
-- Sites yt-dlp doesn't support, and image posts (RedNote image posts, Douyin photo albums, Flickr…), also go to the extension. WeChat Channels isn't supported yet.
+- Sites yt-dlp doesn't support, and image posts (Flickr, pixiv…), also go to the extension. RedNote image notes and Douyin image posts can also be pasted into Captae.
+- **WeChat Channels**: share links (`weixin.qq.com/sph/…`) can be downloaded in the quality used for share previews (usually 720p), not the original. They're read through the Tencent Yuanbao account you sign in to in Captae. Yuanbao accounts have been banned for this before, so use one you don't rely on; Captae explains this before your first download. The videos are encrypted and are decrypted on your computer. Links to the Channels web version don't work.
 - **No DRM**: for content protected by digital rights management, such as Netflix, Disney+, Spotify, Apple Music and VIP content on video sites, Captae says right away that it can't be downloaded and never tries to get around the protection. When members-only content only gives a preview clip without sign-in, that also counts as failed and isn't added to the library.
 - No automatic CAPTCHA solving or filling: when a site asks for verification, Captae opens the page so you can complete it yourself.
 

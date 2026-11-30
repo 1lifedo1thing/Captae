@@ -227,6 +227,8 @@ pub enum Probed {
     List { title: Option<String>, entries: Vec<Entry>, id: Option<String> },
     /// 图集（小红书图文笔记、抖音图集）：不走 yt-dlp，engine/gallery.rs 一张一张下
     Gallery(crate::engine::gallery::Gallery),
+    /// 微信视频号的分享链接：借元宝解析出来的直链和解密种子（channels.rs），queue.rs 的 run_channels 下
+    Channels(crate::channels::Video),
 }
 
 pub fn is_youtube(url: &str) -> bool {
@@ -484,6 +486,11 @@ pub async fn probe_url(tools: &Toolbox, http: &reqwest::Client, r: &ProbeReq<'_>
 
 async fn probe_url_uncached(tools: &Toolbox, http: &reqwest::Client, r: &ProbeReq<'_>) -> std::result::Result<Probed, Failure> {
     if errors::is_wechat_channels(r.url) {
+        // 分享链接：借 Captae 里登录的腾讯元宝解析（任务带的就是元宝的登录状态，login::site_of）；网页版地址拿不到视频
+        if crate::channels::is_share(r.url) {
+            let jar = r.auth.map(|a| a.jar()).unwrap_or_else(|| crate::login::Auth::default().jar());
+            return crate::channels::resolve(http, r.url, &jar, r.note).await.map(Probed::Channels);
+        }
         return Err(errors::wechat_channels(r.url));
     }
     // 跳转包装先拆开：YouTube 的 /redirect?q=、lnkd.in 的提示页……（FIXES 第 11 项）
@@ -535,7 +542,7 @@ async fn probe_url_uncached(tools: &Toolbox, http: &reqwest::Client, r: &ProbeRe
                     };
                     return Ok(Probed::Video { info, raw, playlist, extra });
                 }
-                Interp::Done(g @ Probed::Gallery(_)) => return Ok(g),
+                Interp::Done(g @ (Probed::Gallery(_) | Probed::Channels(_))) => return Ok(g),
                 Interp::Done(Probed::List { title, mut entries, id }) => {
                     if bilibili_parts(&url) {
                         name_bilibili_parts(http, &url, &mut entries).await;

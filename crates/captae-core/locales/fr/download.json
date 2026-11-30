@@ -12,7 +12,6 @@
   "芒果TV": "Mango TV",
   "网易云音乐": "NetEase Cloud Music",
   "喜马拉雅": "Ximalaya",
-  "微信视频号暂不支持": "WeChat Channels n’est pas encore pris en charge",
   "这是图片帖，用浏览器插件在网页里下图片": "C’est une publication d’images. Téléchargez les images depuis la page web avec l’extension de navigateur",
   "这是图片帖": "C’est une publication d’images",
   "这是电台的直播流，会一直播下去": "C’est un flux radio en direct, qui diffuse en continu",
@@ -407,5 +406,23 @@
     "other": "Publication d’images · {n} images"
   },
   "这是图集，预设里下载之后的步骤不做": "C’est une publication d’images : les étapes du préréglage après le téléchargement sont ignorées",
-  "小红书说这条笔记暂时看不了：可能已经删了，或者链接不完整，用 App 里「分享」复制的完整链接试试": "RedNote indique que cette note est indisponible pour le moment. Elle a peut-être été supprimée, ou le lien est incomplet. Essayez le lien complet copié depuis Partager dans l’app"
+  "小红书说这条笔记暂时看不了：可能已经删了，或者链接不完整，用 App 里「分享」复制的完整链接试试": "RedNote indique que cette note est indisponible pour le moment. Elle a peut-être été supprimée, ou le lien est incomplet. Essayez le lien complet copié depuis Partager dans l’app",
+  "元宝的解析方式变了，暂时下不了微信视频号": "Yuanbao a changé sa façon de lire ces liens : WeChat Channels n’est pas téléchargeable pour l’instant",
+  "下载微信视频号要先在 Captae 里登录腾讯元宝": "Pour télécharger depuis WeChat Channels, connectez-vous d’abord à Tencent Yuanbao dans Captae",
+  "视频号说：{reason}": "WeChat Channels indique : {reason}",
+  "微信视频号的视频": "Vidéo WeChat Channels",
+  "视频号解析得慢一点（元宝账号有被封的先例），等 {n} 秒": "Lecture lente de Channels (des comptes Yuanbao ont déjà été bloqués) : attente de {n} s",
+  "微信视频号只认分享出来的链接（weixin.qq.com/sph/…），在微信里点「分享」复制链接": "WeChat Channels ne fonctionne qu’avec les liens de partage (weixin.qq.com/sph/…). Utilisez Partager dans WeChat pour en copier un",
+  "下载微信视频号之前，先在 Captae 的下载页里粘一次视频号链接，看完说明": "Avant de télécharger depuis WeChat Channels, collez une fois un lien Channels dans la page Téléchargements de Captae et lisez l’avertissement",
+  "用你登录的腾讯元宝解析到了预览档（{spec}），下完在这台电脑上解开": "Version d’aperçu ({spec}) obtenue via votre connexion Tencent Yuanbao. Elle est déchiffrée sur cet ordinateur après le téléchargement",
+  "解开了视频号的加密": "Vidéo Channels déchiffrée",
+  "视频号的视频解开以后不是视频，可能是加密的做法变了，暂时下不了": "La vidéo Channels n’est pas une vidéo après déchiffrement. Le chiffrement a peut-être changé : téléchargement impossible pour l’instant",
+  "微信视频号不能先试看一段，直接下载": "WeChat Channels ne peut pas être prévisualisé. Téléchargez directement",
+  "元宝说：{reason}": "Yuanbao indique : {reason}",
+  "前面还有一条视频号在解析，等它好了再解析这条": "Un autre lien Channels est en cours de lecture. Celui-ci suit",
+  "微信视频号照原样存成 MP4：不转格式、不只下一段，预设里下载之后的步骤也不做": "Les vidéos WeChat Channels sont enregistrées telles quelles en MP4 : pas de conversion, pas de téléchargement partiel, ni les étapes du préréglage après le téléchargement",
+  "用你登录的腾讯元宝解析到了视频，下完在这台电脑上解开": "Vidéo obtenue via votre connexion Tencent Yuanbao. Elle est déchiffrée sur cet ordinateur après le téléchargement",
+  "视频号的视频地址过期了，点「重试」会重新解析": "Le lien de la vidéo Channels a expiré. Cliquez sur Réessayer pour le relire",
+  "这是视频号直播，下不了": "C’est un direct Channels, impossible de le télécharger",
+  "这条视频号是图文，现在只能下视频": "Cette publication Channels contient des images et du texte. Seules les vidéos sont téléchargeables pour l’instant"
 }

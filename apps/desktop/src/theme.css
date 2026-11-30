@@ -2969,3 +2969,29 @@ button {
     animation-name: cp-drop-in;
   }
 }
+
+/* 下载微信视频号之前（Downloads.tsx 的 cp-chask）：三条，每条一个小图标（不上色）、一句粗体、一句说明 */
+.cp-chask-list {
+  display: grid;
+  gap: 14px;
+  margin: 4px 0 2px;
+  padding: 0;
+  list-style: none;
+}
+.cp-chask-list li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.cp-chask-list li > svg {
+  margin-top: 2px;
+  color: var(--ink-3);
+}
+.cp-chask-list b {
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+}

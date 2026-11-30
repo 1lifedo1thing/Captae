@@ -122,6 +122,8 @@ export type Settings = {
   aiSendCovers?: boolean;
   /** 重新编码成 H.264 时先用显卡（转换、嵌字幕、精确剪、拼接），默认开；显卡编不了自动换回普通编码 */
   hwEncode?: boolean;
+  /** 看过「下载微信视频号之前」的说明（会用元宝账号、画质是预览档），以后不再问 */
+  channelsAck?: boolean;
   ytdlpPath: string;
   ffmpegPath: string;
   aria2Path?: string;

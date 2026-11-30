@@ -114,6 +114,57 @@ pub struct Options {
     pub restore: bool,
 }
 
+/// 视频号的任务：MediaInfo.extractor 记成这个，下载那一步走 run_channels
+const CHANNELS: &str = "wechat_channels";
+
+/// 视频号存的解析结果用多久（视频地址带的 token 会过期，过了就重新解析）
+const CHANNELS_URL_FRESH_SECS: u64 = 1800;
+
+/// 视频号重新解析以后：和上次解析的是同一个文件（同一个视频、同一档）就留着上次没下完的，接着下；
+/// 不是（换了档位、上次的解析结果没了）就删掉上次下的（没下完的、下完还没解开的），清掉 path 换新名字。
+/// 任务没完成、没进素材库时 path 上的文件是这个任务自己建的（unique_path 取的新名字），和取消时一样可以删
+async fn channels_keep_or_drop(h: &JobHandle, info_json: &Path, new: &crate::channels::Video) {
+    let old: Option<crate::channels::Video> = tokio::fs::read(info_json).await.ok().and_then(|b| serde_json::from_slice(&b).ok());
+    if old.is_some_and(|o| crate::channels::same_file(&o.url, &new.url)) {
+        return;
+    }
+    let snap = h.snapshot();
+    let Some(p) = snap.path.filter(|_| snap.asset_id.is_none()) else { return };
+    let _ = tokio::fs::remove_file(&p).await;
+    let _ = tokio::fs::remove_file(format!("{}.aria2", p.display())).await;
+    h.update(|j| j.path = None);
+}
+
+/// 原地解开视频号文件开头的加密（只读写开头 128KB）。开头已经是 ftyp（没加密、上次已经解过）不动，返回 false；
+/// 先在内存里解，解出来开头是 ftyp 才写回（再落盘），不是就报错、文件不动。key 是 None（没加密）时只核对
+fn decrypt_file(p: &Path, key: Option<u64>) -> Result<bool> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut f = std::fs::OpenOptions::new().read(true).write(true).open(p)?;
+    let mut buf = vec![0u8; crate::isaac64::ENC_LEN];
+    let mut n = 0;
+    while n < buf.len() {
+        let k = f.read(&mut buf[n..])?;
+        if k == 0 {
+            break;
+        }
+        n += k;
+    }
+    buf.truncate(n);
+    let is_mp4 = |b: &[u8]| b.get(4..8) == Some(b"ftyp");
+    if is_mp4(&buf) {
+        return Ok(false);
+    }
+    let Some(key) = key else { bail!(tr!("视频号的视频解开以后不是视频，可能是加密的做法变了，暂时下不了")) };
+    crate::isaac64::decrypt_prefix(&mut buf, key);
+    if !is_mp4(&buf) {
+        bail!(tr!("视频号的视频解开以后不是视频，可能是加密的做法变了，暂时下不了"));
+    }
+    f.seek(SeekFrom::Start(0))?;
+    f.write_all(&buf)?;
+    f.sync_all()?;
+    Ok(true)
+}
+
 /// 拖进窗口一次最多放进素材库几个新文件（文件夹里的一起算，本来就在库里的不算）
 pub const IMPORT_MAX: usize = 500;
 /// 往文件夹里找时最多看几项、往下几层：拖进来的是主目录这种大文件夹时不至于把整个硬盘翻一遍
@@ -308,6 +359,10 @@ impl Core {
         }
         // 跳转包装（YouTube /redirect?q=…）、B 站语言前缀、Dropbox 分享页、Commons 文件页：先理顺（detect::canonical）
         req.url = detect::canonical(&req.url);
+        // 微信视频号：第一次下之前要在桌面端看过说明（会用元宝账号、元宝账号有被封的先例、画质是预览档）。插件、AI 助手、命令行交来的也一样，不悄悄去解析
+        if crate::channels::is_share(&req.url) && !self.settings().channels_ack {
+            bail!(tr!("下载微信视频号之前，先在 Captae 的下载页里粘一次视频号链接，看完说明"));
+        }
         let d = detect::detect(&req.url).ok_or_else(|| anyhow!(tr!("链接好像不完整，检查一下是不是少复制了开头的 https://")))?;
         // 插件放在请求头里的 Cookie 搬进 cookies（请求头会原样拼进 yt-dlp / aria2 的命令行参数）；写不进文件的丢掉
         let moved = login::take_cookie_header(&mut req.headers, &req.url);
@@ -527,6 +582,10 @@ impl Core {
                         if g.failed > 0 && g.failed < g.n {
                             j.log(tr!("重新下没下成的 {n} 张", n = g.failed));
                         }
+                    }
+                    // 视频号：视频地址带的 token 会过期，重试时重新解析（下到一半的接着下，见 run_channels）
+                    if j.meta.as_ref().and_then(|m| m.extractor.as_deref()) == Some(CHANNELS) {
+                        j.meta = None;
                     }
                     j.state = JobState::Queue;
                     j.err = None;
@@ -854,7 +913,7 @@ impl Core {
                             remove_tmp(&j);
                             // 直链（aria2）下到一半的文件直接写在保存位置：留着会被当成下好的文件（Dropbox 链接失效 410 时留下了半个 .MP4）
                             // 只删旁边有 .aria2 控制文件的（没下完、是这个任务自己的），同名的旧文件不碰
-                            if j.eng == Engine::Aria2 {
+                            if j.eng == Engine::Aria2 || j.meta.as_ref().and_then(|m| m.extractor.as_deref()) == Some(CHANNELS) {
                                 if let Some(p) = &j.path {
                                     let ctl = PathBuf::from(format!("{}.aria2", p.display()));
                                     if ctl.exists() {
@@ -1020,6 +1079,36 @@ impl Core {
                         }
                     }
                     match res? {
+                        ytdlp::Probed::Channels(v) => {
+                            // 视频号：存下来，下载那一步走直链、下完解密（run_channels）。重试时是重新解析的：先和上次的比
+                            channels_keep_or_drop(&h, &info_json, &v).await;
+                            let _ = tokio::fs::write(&info_json, serde_json::to_vec(&v).unwrap_or_default()).await;
+                            h.update(|j| {
+                                j.title = v.title.clone();
+                                j.untitled = false;
+                                j.thumb = v.cover.clone();
+                                j.dur = v.duration.map(clock).unwrap_or_default();
+                                j.fmt = match v.height.zip(v.width) {
+                                    Some((hh, ww)) => format!("MP4 · {}p", hh.min(ww)),
+                                    None => "MP4".into(),
+                                };
+                                j.meta = Some(crate::engine::MediaInfo {
+                                    title: Some(v.title.clone()),
+                                    uploader: v.author.clone(),
+                                    thumbnail: v.cover.clone(),
+                                    webpage_url: Some(j.url.clone()),
+                                    extractor: Some(CHANNELS.into()),
+                                    width: v.width,
+                                    height: v.height,
+                                    duration: v.duration,
+                                    ..Default::default()
+                                });
+                                j.log(match &v.spec {
+                                    Some(spec) => tr!("用你登录的腾讯元宝解析到了预览档（{spec}），下完在这台电脑上解开", spec = spec),
+                                    None => tr!("用你登录的腾讯元宝解析到了视频，下完在这台电脑上解开"),
+                                });
+                            });
+                        }
                         ytdlp::Probed::Gallery(g) => {
                             // 图集（小红书图文、抖音图集）：存下来，下载那一步一张一张下（run_gallery）
                             let _ = tokio::fs::write(&info_json, serde_json::to_vec(&g).unwrap_or_default()).await;
@@ -1184,6 +1273,9 @@ impl Core {
         }
         if eng == Engine::YtDlp && ytdlp::Shape::of(h.snapshot().meta.as_ref()).image && !req.audio_only {
             kind_hint = "image";
+        }
+        if h.snapshot().meta.as_ref().and_then(|m| m.extractor.as_deref()) == Some(CHANNELS) {
+            return self.run_channels(&h, &ctx, &info_json).await;
         }
         let out_dir = req
             .output_dir
@@ -1451,6 +1543,88 @@ impl Core {
         });
         let _ = tokio::fs::remove_file(info_json).await;
         self.finish_done(h, &dir, first, None);
+        Ok(())
+    }
+
+    /// 微信视频号：直链下载（aria2，没有就 Rust 自己下），下完用 ISAAC64 解开开头 128KB（isaac64.rs），解开的开头要是 ftyp 才算对，再入库
+    async fn run_channels(&self, h: &JobHandle, ctx: &Ctx, info_json: &Path) -> Result<()> {
+        // 存的解析结果：半小时以内的才用（视频地址带的 token 会过期）；没有、太旧了就重新解析
+        let recent = std::fs::metadata(info_json).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e.as_secs() < CHANNELS_URL_FRESH_SECS);
+        let stored: Option<crate::channels::Video> = if recent { tokio::fs::read(info_json).await.ok().and_then(|b| serde_json::from_slice(&b).ok()) } else { None };
+        let v: crate::channels::Video = match stored {
+            Some(v) => v,
+            None => {
+                // 存的信息没了、太旧了（排队、暂停了很久，地址过期了）：再解析一次，和上次的比，是同一个文件就接着下
+                let snap = h.snapshot();
+                let nh = h.clone();
+                let note = move |s: String| {
+                    nh.update(|j| j.warn(s));
+                };
+                let pr = ytdlp::ProbeReq { url: &snap.url, headers: &snap.req.headers, item: None, record_live: false, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: vec![] };
+                let v = match ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await? {
+                    ytdlp::Probed::Channels(v) => v,
+                    _ => bail!(tr!("元宝的解析方式变了，暂时下不了微信视频号")),
+                };
+                channels_keep_or_drop(h, info_json, &v).await;
+                let _ = tokio::fs::write(info_json, serde_json::to_vec(&v).unwrap_or_default()).await;
+                v
+            }
+        };
+        let snap = h.snapshot();
+        // 存哪：和普通视频一样（选了「只要声音」也是整段 MP4，不放进「音乐」）
+        let req = &snap.req;
+        let out_dir = req.output_dir.clone().or_else(|| Some(PathBuf::from(&ctx.settings.save_dir)).filter(|p| !p.as_os_str().is_empty())).unwrap_or_else(|| self.paths.dir_for_kind("video").to_path_buf());
+        tokio::fs::create_dir_all(&out_dir).await?;
+        // 转格式、只要声音、只下一段、预设里下载之后的步骤：视频号照原样存成 MP4，不做，说一句
+        if req.audio_only || req.section.is_some() || req.preset.is_some() || req.format.as_deref().is_some_and(|f| !f.eq_ignore_ascii_case("mp4") && f != "保持原格式") {
+            h.update(|j| j.warn(tr!("微信视频号照原样存成 MP4：不转格式、不只下一段，预设里下载之后的步骤也不做")));
+        }
+        // 接着下：上次的文件还在（暂停、让出位置、重开 Captae、重新解析出的是同一个文件）就用同一个名字，
+        // aria2 和 Rust 自己下载都认旁边的 .aria2 标记接着下。换了文件的在 channels_keep_or_drop 里已经删了、清了 path
+        let name = format!("{}.mp4", crate::util::safe_name(&v.title));
+        let target = snap.path.clone().filter(|p| p.parent() == Some(out_dir.as_path()) && p.extension().is_some_and(|e| e == "mp4")).unwrap_or_else(|| crate::util::unique_path(out_dir.join(&name)));
+        let ctl = PathBuf::from(format!("{}.aria2", target.display()));
+        // 上次已经下完（没有 .aria2 标记了），只是没来得及解开、入库：不再下
+        let done_before = snap.path.as_deref() == Some(target.as_path()) && target.is_file() && !ctl.exists();
+        let path = if done_before {
+            target
+        } else {
+            let fname = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(name);
+            h.update(|j| {
+                j.phase = Phase::Dl;
+                j.path = Some(target.clone());
+                j.log(tr!("开始下载§任务记录"));
+            });
+            self.persist_queue();
+            let got = if ctx.tools.has(crate::tools::Tool::Aria2) { aria2::download(ctx, &v.url, &out_dir, &fname).await } else { crate::engine::direct::run(ctx, &v.url, &target).await };
+            // 视频地址过期（CDN 回 400 / 401 / 403 / 404）：说清楚；存的解析结果标成旧的，点「重试」会重新解析
+            got.map_err(|e| {
+                let f = crate::errors::from_anyhow(&e, &snap.url);
+                if matches!(f.code, crate::errors::ErrorCode::NeedVerify | crate::errors::ErrorCode::NeedLogin | crate::errors::ErrorCode::Unavailable) {
+                    let _ = std::fs::File::options().write(true).open(info_json).and_then(|f| f.set_modified(std::time::SystemTime::UNIX_EPOCH));
+                    anyhow!(crate::errors::Failure::new(crate::errors::ErrorCode::Network, tr!("视频号的视频地址过期了，点「重试」会重新解析"), f.raw))
+                } else {
+                    e
+                }
+            })?
+            .path
+        };
+        // 解开开头 128KB：先在内存里解、核对开头是 ftyp 才写回；已经是 ftyp 的（上次解过了）不再解
+        let key = v.decode_key;
+        let p2 = path.clone();
+        match tokio::task::spawn_blocking(move || decrypt_file(&p2, key)).await? {
+            Ok(true) => {
+                h.update(|j| j.log(tr!("解开了视频号的加密")));
+            }
+            Ok(false) => {}
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(e);
+            }
+        }
+        let _ = tokio::fs::remove_file(info_json).await;
+        let (asset_id, media) = self.check_and_ingest(h, &ctx.tools, &path).await?;
+        self.finish_done(h, &path, asset_id, media.as_ref());
         Ok(())
     }
 
@@ -2555,6 +2729,37 @@ mod tests {
     }
 
     /// FIXES 第 17 项：YouTube 下载时 403（youtube-4c4598 第 2 轮的原文），先换一组客户端重新读、再下一次，还不行才说要验证
+    /// 视频号解密：不到 128KB、正好 128KB、更长（后面不动）；已经是明文的不动；解出来不是 MP4 的报错、文件不动
+    #[test]
+    fn channels_decrypt_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = |n: usize| -> Vec<u8> {
+            let mut v: Vec<u8> = (0..n).map(|i| (i * 13 % 251) as u8).collect();
+            v[..12].copy_from_slice(b"\0\0\0\x18ftypisom");
+            v
+        };
+        for n in [100usize, crate::isaac64::ENC_LEN, crate::isaac64::ENC_LEN + 5000] {
+            let orig = plain(n);
+            let mut enc = orig.clone();
+            crate::isaac64::decrypt_prefix(&mut enc, 777);
+            let p = dir.path().join(format!("{n}.mp4"));
+            std::fs::write(&p, &enc).unwrap();
+            assert!(decrypt_file(&p, Some(777)).unwrap(), "{n}");
+            assert_eq!(std::fs::read(&p).unwrap(), orig, "{n}");
+            // 再来一次：已经是明文，不动
+            assert!(!decrypt_file(&p, Some(777)).unwrap());
+            assert_eq!(std::fs::read(&p).unwrap(), orig);
+        }
+        // 种子不对：解出来不是 MP4，报错，文件不动
+        let mut enc = plain(4096);
+        crate::isaac64::decrypt_prefix(&mut enc, 1);
+        let p = dir.path().join("bad.mp4");
+        std::fs::write(&p, &enc).unwrap();
+        assert!(decrypt_file(&p, Some(2)).is_err());
+        assert!(decrypt_file(&p, None).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), enc);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn youtube_403_retries_with_other_clients() {

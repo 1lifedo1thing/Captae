@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod categorize;
+pub mod channels;
 // 只有桌面端用（desktop feature），手机端不编进去，见 Cargo.toml
 #[cfg(feature = "desktop")]
 pub mod api;
@@ -16,6 +17,7 @@ pub mod engine;
 pub mod errors;
 pub mod ffmpeg;
 pub mod i18n;
+pub mod isaac64;
 pub mod library;
 pub mod live_photo;
 pub mod llm;

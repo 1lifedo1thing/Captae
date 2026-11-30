@@ -307,5 +307,14 @@
     "other": "Diese {n} erneut versuchen"
   },
   "第{i}/{n}张": "Bild {i} von {n}",
-  "图片 › Captae": "Bilder › Captae"
+  "图片 › Captae": "Bilder › Captae",
+  "下载微信视频号之前": "WeChat-Channels-Videos werden unverändert als MP4 gespeichert: keine Formatumwandlung, kein Teil-Download und keine Schritte der Voreinstellung nach dem Download",
+  "我知道了，继续": "Video über deine Tencent-Yuanbao-Anmeldung gelesen. Es wird nach dem Download auf diesem Computer entschlüsselt",
+  "先不下": "Der Link zum Channels-Video ist abgelaufen. Mit „Erneut versuchen“ wird er neu gelesen",
+  "会用你的腾讯元宝账号": "Das ist ein Channels-Livestream und lässt sich nicht herunterladen",
+  "视频号只能借元宝来解析分享链接。元宝账号有被封的先例，建议在 Captae 里登录一个不常用的元宝账号。": "Dieser Channels-Beitrag besteht aus Bildern und Text. Derzeit lassen sich nur Videos herunterladen",
+  "画质是预览档，不是原画": "Vorschauqualität, nicht das Original",
+  "能拿到的是视频号给分享预览用的那一档，常见 720p。": "Verfügbar ist die Version, die Channels für Freigabevorschauen nutzt, meist 720p.",
+  "只下你有权保存的视频": "Lade nur Videos herunter, die du behalten darfst",
+  "视频号的视频是加密的，Captae 下完在这台电脑上解开。微信改了做法时可能突然下不了。": "Channels-Videos sind verschlüsselt. Captae entschlüsselt sie nach dem Download auf diesem Computer. Das kann ohne Vorwarnung aufhören zu funktionieren, wenn WeChat etwas ändert."
 }

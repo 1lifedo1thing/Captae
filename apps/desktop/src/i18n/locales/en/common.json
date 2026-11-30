@@ -35,7 +35,6 @@
   "还要约{n}分钟": "About {n} min left",
   "还要 1 小时以上": "Over an hour left",
   "微信视频号": "WeChat Channels",
-  "暂不支持，这次还下不了": "Not supported yet",
   "{site} 视频": "{site} video",
   "会自动选最清晰的版本": "Picks the best quality automatically",
   "在线视频（M3U8）": "Online video (M3U8)",
@@ -218,5 +217,7 @@
     "other": "Couldn't open {n} folders"
   },
   "一次最多放 500 个，剩下的再拖一次": "Up to 500 at a time. Drop again for the rest",
-  "拖进来的东西里没有视频、声音或图片": "There are no videos, audio, or images in what you dropped"
+  "拖进来的东西里没有视频、声音或图片": "There are no videos, audio, or images in what you dropped",
+  "用你登录的腾讯元宝解析，画质是预览档": "Read through your Tencent Yuanbao sign-in, in preview quality",
+  "只认分享出来的链接（weixin.qq.com/sph/…）": "Only share links work (weixin.qq.com/sph/…)"
 }

@@ -14,8 +14,10 @@ export type Detected = {
   note: string;
   /** 站点代号，给 SiteIcon 用 */
   site?: string;
-  /** 这一次还不支持（视频号），不让提交 */
+  /** 这一次还不支持，不让提交 */
   unsupported?: boolean;
+  /** 微信视频号的分享链接：第一次下之前要看一遍说明（会用元宝账号、画质是预览档） */
+  channels?: boolean;
 };
 
 /** [域名, 显示名, 站点代号]。显示名是存下来的原文（中文站点名在 i18n/sites.ts 里标了），显示时 tAny */
@@ -56,8 +58,9 @@ export function normalizeUrl(input: string): string | null {
   }
 }
 
-/** 视频号：用户决定这次先提示暂不支持 */
-const isChannels = (u: URL) => u.hostname === "channels.weixin.qq.com" || (u.hostname.endsWith("weixin.qq.com") && u.pathname.startsWith("/sph"));
+/** 视频号的地址：分享链接 weixin.qq.com/sph/…，网页版 channels.weixin.qq.com（和 core 的 errors::is_wechat_channels 一致） */
+const isChannels = (u: URL) =>
+  u.hostname === "channels.weixin.qq.com" || u.hostname.endsWith(".channels.weixin.qq.com") || (u.hostname === "weixin.qq.com" && u.pathname.startsWith("/sph/"));
 
 export function detect(input: string): Detected | null {
   const url = normalizeUrl(input);
@@ -65,7 +68,11 @@ export function detect(input: string): Detected | null {
   const u = new URL(url);
   const h = u.hostname.replace(/^www\./, "");
   const p = u.pathname.toLowerCase();
-  if (isChannels(u)) return { url, host: h, kind: "page", label: t("微信视频号"), note: t("暂不支持，这次还下不了"), unsupported: true };
+  // 视频号：只认分享链接 weixin.qq.com/sph/…（借元宝的登录解析，core channels.rs）；channels.weixin.qq.com 的网页版地址拿不到视频
+  if (isChannels(u))
+    return u.hostname === "weixin.qq.com" && u.pathname.length > 5
+      ? { url, host: h, kind: "page", label: t("微信视频号"), note: t("用你登录的腾讯元宝解析，画质是预览档"), channels: true }
+      : { url, host: h, kind: "page", label: t("微信视频号"), note: t("只认分享出来的链接（weixin.qq.com/sph/…）"), unsupported: true };
   const s = siteOf(h);
   if (s) return { url, host: h, kind: "page", label: t("{site} 视频", { site: tAny(s[1]) }), note: t("会自动选最清晰的版本"), site: s[2] };
   if (p.endsWith(".m3u8")) return { url, host: h, kind: "hls", label: t("在线视频（M3U8）"), note: t("读到以后可以选清晰度，下完存成 MP4") };
