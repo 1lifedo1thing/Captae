@@ -1,6 +1,10 @@
 # Captae
 
-简体中文 | [English](README.en.md)
+简体中文 |Read english version here: [English](README.en.md)
+
+A local media downloader and manager for macOS, Windows, and Linux. Paste a link, or click "Download" next to a video in your browser, and Captae picks the quality, downloads it, saves it as a file that's easy to work with, and adds it to a media library you can search by subtitles.
+
+AI assistants like Claude and Cursor can also use it through MCP to download videos, find footage, and transcribe it. All your files, media, and login sessions stay on your own computer. Open source, licensed under AGPL-3.0.
 
 macOS、Windows、Linux 上的本地媒体下载和管理工具。粘贴一个链接，或者在浏览器里点视频旁边的「下载」，Captae 挑好清晰度、下载、存成好用的文件，放进能搜字幕的素材库；
 Claude、Cursor 这些 AI 助手也能通过 MCP 让它下载、找素材、转文字。所有文件、素材和登录状态都只在你自己的电脑上。开源，AGPL-3.0 许可。
