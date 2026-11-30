@@ -246,6 +246,8 @@ export type AppUpdateStatus = {
   state: "idle" | "checking" | "downloading" | "ready" | "available" | "installing";
   /** 查到的新版本 */
   latest?: string | null;
+  /** 新版本的更新说明：latest.json 的 notes 原文（一行 JSON：语言 → 一条条），lib/releaseNotes.ts 解析；老版本发的认不出就当没有 */
+  notes?: string | null;
   /** 下载进度 0–1，不知道总大小时为空 */
   progress?: number | null;
   lastCheck?: number | null;

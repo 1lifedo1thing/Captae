@@ -193,5 +193,9 @@
   },
   "没有检查成": "Vérification impossible",
   "已经是最新的": "Déjà à jour",
-  "打开": "Ouvrir"
+  "打开": "Ouvrir",
+  "这一版有什么新内容": "Nouveautés de cette version",
+  "从 {from} 到 {to} 的新内容": "Nouveautés de {from} à {to}",
+  "在网页上看完整说明": "Notes complètes sur le web",
+  "好的": "OK"
 }

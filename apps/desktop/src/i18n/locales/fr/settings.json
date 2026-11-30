@@ -161,5 +161,7 @@
   "下载新版本": "Téléchargement de la nouvelle version",
   "自动更新 Captae": "Mettre à jour Captae automatiquement",
   "有新版本时在后台下载好，点「重新打开」装上（要输入密码）。只连接 GitHub 查版本，不发送任何个人信息": "Télécharge les nouvelles versions en arrière-plan. Cliquez sur « Relancer » pour les installer (votre mot de passe vous sera demandé). Se connecte uniquement à GitHub pour vérifier la version et n’envoie aucune donnée personnelle",
-  "有新版本时在后台下载好，下次打开 Captae 就是新版。只连接 GitHub 查版本，不发送任何个人信息": "Télécharge les nouvelles versions en arrière-plan : la prochaine fois que vous ouvrirez Captae, il sera à jour. Se connecte uniquement à GitHub pour vérifier la version et n’envoie aucune donnée personnelle"
+  "有新版本时在后台下载好，下次打开 Captae 就是新版。只连接 GitHub 查版本，不发送任何个人信息": "Télécharge les nouvelles versions en arrière-plan : la prochaine fois que vous ouvrirez Captae, il sera à jour. Se connecte uniquement à GitHub pour vérifier la version et n’envoie aucune donnée personnelle",
+  "收起说明": "Masquer les notes",
+  "{version} 有什么新内容": "Nouveautés de {version}"
 }

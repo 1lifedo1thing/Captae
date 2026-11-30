@@ -199,5 +199,9 @@
   },
   "没有检查成": "No se pudo comprobar",
   "已经是最新的": "Ya está actualizado",
-  "打开": "Abrir"
+  "打开": "Abrir",
+  "这一版有什么新内容": "Novedades de esta versión",
+  "从 {from} 到 {to} 的新内容": "Novedades de {from} a {to}",
+  "在网页上看完整说明": "Notas completas en la web",
+  "好的": "Vale"
 }

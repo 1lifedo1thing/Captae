@@ -190,5 +190,9 @@
   },
   "没有检查成": "Prüfung fehlgeschlagen",
   "已经是最新的": "Bereits aktuell",
-  "打开": "Öffnen"
+  "打开": "Öffnen",
+  "这一版有什么新内容": "Neu in dieser Version",
+  "从 {from} 到 {to} 的新内容": "Neu von {from} bis {to}",
+  "在网页上看完整说明": "Alle Hinweise im Web",
+  "好的": "OK"
 }

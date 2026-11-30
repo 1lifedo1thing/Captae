@@ -190,5 +190,9 @@
   },
   "没有检查成": "Couldn't check",
   "已经是最新的": "Already up to date",
-  "打开": "Open"
+  "打开": "Open",
+  "这一版有什么新内容": "What's new in this version",
+  "从 {from} 到 {to} 的新内容": "What's new from {from} to {to}",
+  "在网页上看完整说明": "Full notes on the web",
+  "好的": "OK"
 }

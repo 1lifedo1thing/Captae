@@ -311,7 +311,7 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   `kind` 除了 video / audio / image，还有插件存的网页 `page`（一个 .html）和复刻的整站 `site`（一个文件夹，`format` 存页数），查询时 `web` 表示这两种一起（见第 8 节「存网页」「复刻整站」）。
   后来加的列（目前只有 `live`）在 `Library::migrate` 里补：第一版建的素材库打开时补上，新列都带默认值，退回旧版时旧版照样能读写（它写明列名插入、按列名读）。
   界面里能转换、剪辑（胶片条和波形 + 两个把手）、拼接、换音轨、生成字幕、打标签、在访达中显示、移到废纸篓（6 秒内可以撤销）。
-- 字幕：先用 yt-dlp 取网站字幕（包括自动字幕，去掉 YouTube 自动字幕的重复行），没有再用 faster-whisper 本地识别。可以导出 SRT、VTT、TXT，可以烧录（附带的 ffmpeg 带 libass），
+- 字幕：先用 yt-dlp 取网站字幕（包括自动字幕，去掉 YouTube 自动字幕的重复行），没有再用 faster-whisper 本地识别。可以导出 SRT、VTT、TXT，可以烧录（附带的 ffmpeg 带 libass；有中日韩文字时用 `force_style` 指定系统自带的字体，见下），
   可以翻译（走设置里的「AI 模型」，见 6.1，没填就不提供）。
   取网站字幕时先读字幕列表，只下要的那一条（`subtitle::platform` → `fetch_one`，2026-11-28 改）：原来一次要 `zh.*,en.*,ja.*`，YouTube 会连机翻出来的几十种语言一起下，常被 429 拦。
   没指定语言时人工字幕、界面语言优先（`pick_track`；语言按 `subtitle::lang_base` 取，B 站的 AI 字幕代码是 `ai-zh`、`ai-en`，去掉 `ai-` 再取，算自动生成）；碰到 429 等 3 秒、8 秒各再试一次。实测 20 个有字幕的 YouTube 视频各下一条原始字幕，20 个都一次成功。
@@ -319,6 +319,10 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   没有就删掉环境、提示装 python3-venv；pip 装完先试 `import ctranslate2, onnxruntime, av, faster_whisper`，起不来不说「可以用了」。
   转文字时 stderr 一直读着（原来接了管道没人读，警告多了会把进程卡住），失败带最后一行原因或退出码（`whisper_failure`）。Windows 上缺微软 VC++ 运行库时 `import onnxruntime` 报 `DLL load failed`，ctranslate2 建模型时直接崩（access violation，什么都不打印），所以转文字失败时在 Windows 上再跑一次 `import_check`，认出来就给出装运行库的地址、说装好后重开 Captae（2026-11-30 Devin 的 Windows Server 2022 实测：装 vcredist140 后要重开 Captae 才好）。
   `captae_whisper.py` 的进度条类去掉 huggingface_hub 1.x 多传的 `name`（issue #3：macOS 15 的系统 Python 3.9 只装得上 1.8.0）。
+  烧字幕的字体（`ffmpeg::cjk_font`，issue #5，2026-11-30）：不指定时 libass 用 Arial，中日韩的字靠系统找补字字体；macOS 上 CoreText 先给系统私有目录的
+  `PingFangUI.ttc`，libass 打不开（`Error opening font`），有的电脑接着找得到下载好的苹方，有的找不到，字就成了方框。所以 SRT / VTT 里有韩文、假名、汉字时
+  直接 `force_style='FontName=…'`：macOS 冬青黑体（Hiragino Sans GB，GB18030，繁体也有）/ Hiragino Sans / Apple SD Gothic Neo，Windows 微软雅黑 / Yu Gothic / Malgun Gothic，
+  Linux Noto Sans CJK SC / JP / KR（没装时 fontconfig 照旧找别的）。ASS 有自己的样式，不动。
 - 发给 AI：一个视频变成 AI 能直接读的材料——720p 下载（已经在素材库里就直接用）、取文字稿（网站字幕优先，其次本地识别）、挑关键画面（每秒 4 帧扫一遍全片，按时长平均分段，每段取变化最大的那次换镜头稳定后的画面、没有换镜头取中间，避开黑场闪白；默认按时长 6–12 张，AI 助手最多可要 20 张，见 `ffmpeg::keyframes`），
   写出 `context.md`、`frames/`、`transcript.srt`、`meta.json`，再把文字、HTML 和图片文件放进剪贴板。插件里的「发给 AI」带浏览器的登录状态（同一个开关），AI 助手调 `share_video` 不带。
   多视频的帖子：插件认出网页上是哪一个时带 `playlist_item`（`ShareOpts`，插件 → 宿主 → 本机接口一路带过来），只下、只发那一个（这时不按帖子地址找素材库里已有的，同一条帖子的几个视频记的是同一个地址）；
@@ -912,7 +916,18 @@ Linux 的附带程序不放 `/usr/bin`：会和系统的 ffmpeg、aria2c 冲突�
   右边一个按钮（检查更新 / 重新打开 / 下载并更新 / 再试一次 / 去下载页），下面「自动更新 Captae」开关（deb 版的说明写明要输密码）。
 - 侧栏上手清单下面一行（`shell/AppUpdate.tsx`）：下好了是「更新到 x.y.z · 重新打开」，自动更新关着时是「有新版本 x.y.z · 更新」；装不了的不在这里出现。
   和上手清单同一种白底小卡片，出现和消失用 `Collapse`（高度 270ms / 200ms，减少动效时只淡入淡出，第一次挂载不播；一个版本只出现一次，属于偶尔出现的东西）。
-- 重新打开前的确认用 affectUI 的 AlertDialog；更新后的提示用 Sonner。演示后端带 `&upd=idle|available|downloading|ready|failed|dmg|deb|updated` 看各种样子（`dev/mock-update.ts`）。
+- 重新打开前的弹窗用 affectUI 的 AlertDialog：新版本有说明时标题是「更新到 x」、先列这一版有什么，再说会打断的任务；有说明、或者有会打断的任务时才弹，都没有就直接装。
+- **更新说明**（2026-11-30，跟 0.5.0 一起发）：每个版本一份 `apps/desktop/release-notes/<版本>.json`（`{"version", "notes": {语言: [一条条]}}`，8 种语言，每条一句话，`**粗体**` 开头当小标题，按文字渲染不当 HTML）。
+  - 更新前：发版时 `release-sign-updates.sh` 把这一版的 `notes` 压成一行 JSON 写进 latest.json 的 `notes`；后端查到新版、下载时记下 `Update.body`，已经下好的从 `Ready.raw` 里取，
+    状态里多 `notes`（原文），界面（`lib/releaseNotes.ts`）解析、按界面语言挑（繁体中文没有用简体，其余没有用英文）。0.4.0 及以前发的是一句「Captae x: 网址」，认不出就只显示版本号；
+    0.4.0 及以前的 Captae 也不认新格式，所以更新前看得到说明是从 0.5.0 往后的版本才有。
+  - 更新后第一次打开：应用里用 `import.meta.glob` 打包了所有版本的说明，弹「已更新到 x」（affectUI Dialog），从 `updatedFrom` 之后到当前版本的都列出来（跨了几版按版本分组、新的在前），
+    按钮「在网页上看完整说明」「好的」；应用里没有这一版的说明时退回原来的提示条。一个进程里只弹一次，下次打开 `last_run` 已经是新版，不再弹。
+  - 设置 › 关于：有新版（能下、下载中、已下好）时「x 有什么新内容」，平时「这一版有什么新内容」，点了在下面展开（Collapse）。
+  - 动效：两个弹窗都用 affectUI 弹窗自带的（MOTION.md g），设置里的展开用 Collapse（MOTION.md 1.2）；一个版本最多出现一次，属于「偶尔」，不另加动效。
+  - `python3 scripts/i18n.py check` 查说明文件（简体中文、英文要有，条数一样）；`--strict` 时 8 种都要有，而且要有 tauri.conf.json 当前版本的那一份。
+- 演示后端带 `&upd=idle|available|downloading|ready|failed|dmg|deb|updated` 看各种样子（`dev/mock-update.ts`，现在是 0.4.0 → 0.5.0，说明用 release-notes 里 0.5.0 那份；
+  `&upd=updated&from=0.4.0` 只跨一版，默认从 0.3.0 跨两版；`&notes=old` 看老格式）。
 
 ### 15.4 浏览器插件和宿主跟着换
 
@@ -937,7 +952,7 @@ Captae 更新带来了更新的 yt-dlp、而 yt-dlp 的自动更新关着（或�
   用 `scripts/sign-update.sh` 签名，`scripts/check-update-package.sh` 检查（签名；照插件的做法解开以后 codesign、Gatekeeper、公证结果、版本、符号链接数）。
 - Windows、Linux：`release-winlinux.yml` 照旧在 GitHub 的机器上打包、检查、挂到草稿 Release，只多在日志里打印每个安装包的 SHA256（`CAPTAE-SHA256` 开头）。
 - `scripts/release-sign-updates.sh <标签>`（维护者的 Mac 上）：下载草稿上的 Windows 安装程序、deb、AppImage，和 CI 日志里的 SHA256 对照，本机签名，
-  生成 latest.json（四个键缺一个就停），上传 macOS 的更新包、四个 `.sig`、latest.json，再下载 Release 上其余的文件重新生成 `SHA256SUMS.txt`。只认草稿 Release。
+  生成 latest.json（四个键缺一个就停；`notes` 是 `apps/desktop/release-notes/<版本>.json` 的说明，没有这个文件或者 `i18n.py check --strict` 不过就停），上传 macOS 的更新包、四个 `.sig`、latest.json，再下载 Release 上其余的文件重新生成 `SHA256SUMS.txt`。只认草稿 Release。
 - 发布前演练：`release-sign-updates.sh <标签> --no-upload --base-url http://127.0.0.1:<端口>` 生成一份指向本机的 latest.json，用本机测试服务和上一版的测试版更新过去。
 - `scripts/check-bundle.sh`、`check-bundle-linux.sh`、`check-bundle-windows.ps1` 各加一项：安装方式标记、更新公钥和 tauri.conf.json 一致、更新地址是正式地址、自带 yt-dlp 的 `version.txt`。
 

@@ -1,0 +1,37 @@
+{
+  "version": "0.5.0",
+  "notes": {
+    "zh-CN": [
+      "**烧进画面的字幕**：中文、日文、韩文不再显示成方框",
+      "**更新说明**：更新前就能看到新版本有什么，更新完打开时也会告诉你这一版改了什么"
+    ],
+    "en": [
+      "**Burned-in subtitles**: Chinese, Japanese and Korean no longer show up as boxes",
+      "**Release notes**: see what's new before you update, and again when Captae opens after an update"
+    ],
+    "zh-TW": [
+      "**燒進畫面的字幕**：中文、日文、韓文不再顯示成方框",
+      "**更新說明**：更新前就能看到新版本有什麼，更新完開啟時也會告訴你這一版改了什麼"
+    ],
+    "ja": [
+      "**焼き込み字幕**：中国語・日本語・韓国語が四角で表示されなくなりました",
+      "**更新内容**：更新する前に新しいバージョンの内容を確認でき、更新後に開いたときにも変更点が表示されます"
+    ],
+    "ko": [
+      "**화면에 입힌 자막**: 중국어, 일본어, 한국어가 더 이상 네모로 표시되지 않습니다",
+      "**업데이트 내용**: 업데이트하기 전에 새 버전에 무엇이 있는지 볼 수 있고, 업데이트 후 열 때도 이번 버전에서 바뀐 점을 알려 줍니다"
+    ],
+    "de": [
+      "**Eingebrannte Untertitel**: Chinesisch, Japanisch und Koreanisch erscheinen nicht mehr als Kästchen",
+      "**Versionshinweise**: Sie sehen vor dem Update, was neu ist, und nach dem Update noch einmal beim Öffnen von Captae"
+    ],
+    "es": [
+      "**Subtítulos incrustados**: el chino, el japonés y el coreano ya no aparecen como cuadros",
+      "**Novedades**: ves qué trae la nueva versión antes de actualizar, y otra vez al abrir Captae después de actualizar"
+    ],
+    "fr": [
+      "**Sous-titres incrustés** : le chinois, le japonais et le coréen ne s’affichent plus sous forme de carrés",
+      "**Notes de version** : voyez les nouveautés avant de mettre à jour, puis à nouveau à l’ouverture de Captae après la mise à jour"
+    ]
+  }
+}
