@@ -403,6 +403,42 @@ function demoJobs(): Job[] {
       path: "/Users/demo/Movies/Captae/Tears of Steel 4K.mp4",
       assetId: 126,
     }),
+    // 图集：小红书图文、抖音图集（?gallery 时才有）
+    ...(q.has("gallery")
+      ? [
+          job({
+            id: 67,
+            title: "Blender 开放电影的 9 张剧照，第 3 张是实况",
+            url: "https://www.xiaohongshu.com/explore/6745a2b1000000001d03c1e2?xsec_token=AB",
+            plat: "xiaohongshu",
+            fmt: "图集 · 9 张",
+            thumb: IMG.tos5,
+            size: 0,
+            got: 7.4,
+            speed: 2.1,
+            state: "run",
+            phase: "dl",
+            pri: 0,
+            gallery: { n: 9, done: 3, live: 1 },
+          }),
+          job({
+            id: 68,
+            title: "开放电影海报合集",
+            url: "https://www.douyin.com/note/7442153377129139491",
+            plat: "douyin",
+            fmt: "图集 · 12 张",
+            thumb: IMG.sintel1,
+            size: 31,
+            got: 31,
+            state: "done",
+            phase: "done",
+            doneAt: t - 3 * MIN,
+            path: "/Users/demo/Pictures/Captae/开放电影海报合集",
+            assetId: 119,
+            gallery: { n: 12, done: 10, failed: 2 },
+          }),
+        ]
+      : []),
     job({
       id: 14,
       title: "Elephants Dream · 原声",

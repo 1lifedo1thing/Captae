@@ -77,7 +77,8 @@ export const untitled = (j: Job) => !!j.untitled || !j.title || j.title === j.sr
 
 export const isHls = (j: Job) => j.eng === "M3U8";
 
-export const progress = (j: Job) => (j.size > 0 ? Math.min(1, j.got / j.size) : 0);
+/** 下载进度 0–1。图集按张算（每张多大事先不知道） */
+export const progress = (j: Job) => (j.gallery ? (j.gallery.n ? Math.min(1, j.gallery.done / j.gallery.n) : 0) : j.size > 0 ? Math.min(1, j.got / j.size) : 0);
 
 /** 剩余时间：26 秒 / 3 分 12 秒；速度为 0 时不显示 */
 export function etaOf(j: Job): string {
@@ -113,8 +114,11 @@ export const variantName = (j: Job) => (j.vars?.[j.vIdx] ?? j.vars?.[0])?.p ?? "
 
 /** 保存到哪：已经有文件就用文件所在的文件夹，否则用设置里的，再否则按类型（系统文件夹的叫法，docs/I18N.md 8.3；Windows、Linux 是「视频」） */
 export function saveDirOf(j: Job, s: Settings | null): string {
+  // 图集的 path 就是放图的那个文件夹（「图片 › Captae › 帖子标题」），不截掉一层
+  if (j.path && j.gallery) return home(j.path);
   if (j.path) return home(j.path.replace(/[/\\][^/\\]*$/, ""));
   if (s?.saveDir) return home(s.saveDir);
+  if (j.gallery) return t("图片 › Captae");
   return j.audio ? t("音乐 › Captae") : t(MOVIES_CAPTAE);
 }
 
@@ -144,6 +148,13 @@ function flowOf(j: Job, s: Settings | null): Flow {
     return {
       names: [t("读取直播信息"), t("录制§步骤名"), t("整理成能播放的文件"), t("放进素材库")],
       subs: [isHls(j) ? j.src.split("/")[0] : site, undefined, undefined, dir],
+      at: { probe: 0, pick: 0, dl: 1, merge: 2, post: 2 },
+    };
+  // 图集：读帖子、一张一张下原图、放进素材库（每张一条，同一个来源）
+  if (j.gallery)
+    return {
+      names: [t("读取帖子"), t("下载原图"), t("放进素材库")],
+      subs: [site, j.gallery.live ? t("{n}张，其中{live}张实况", { n: j.gallery.n, live: j.gallery.live }) : t("{n}张", { n: j.gallery.n }), dir],
       at: { probe: 0, pick: 0, dl: 1, merge: 2, post: 2 },
     };
   if (isHls(j))

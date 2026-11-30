@@ -425,6 +425,11 @@ pub(crate) fn job_result(core: &Core, j: &crate::model::Job) -> Value {
         "duration": asset.as_ref().and_then(|x| x.duration), "resolution": asset.as_ref().map(|x| x.res.clone()),
         "size": asset.as_ref().map(|x| x.size.clone())
     });
+    // 图集：path 是文件夹、asset_id 是第一张；一共几张、几张实况、几张没下成、每张的素材编号另给
+    if let Some(g) = &j.gallery {
+        let ids: Vec<i64> = j.path.as_ref().map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| core.lib.by_path(&e.path()).ok().flatten()).filter(|a| a.parent_id.is_none()).map(|a| a.id).collect()).unwrap_or_default();
+        v["gallery"] = json!({"images": g.n, "downloaded": g.done, "live_photos": g.live, "failed": g.failed, "asset_ids": ids});
+    }
     // 只下了一段：哪一段（秒）
     if let Some(sec) = &j.section {
         v["section"] = json!({"start": sec.start, "end": sec.end, "precise": sec.precise});

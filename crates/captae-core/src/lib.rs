@@ -17,6 +17,7 @@ pub mod errors;
 pub mod ffmpeg;
 pub mod i18n;
 pub mod library;
+pub mod live_photo;
 pub mod llm;
 pub mod login;
 // 只有桌面端用（desktop feature），手机端不编进去，见 Cargo.toml
@@ -47,6 +48,7 @@ pub mod util;
 #[cfg(feature = "desktop")]
 pub mod web;
 pub mod webpage;
+pub mod xiaohongshu;
 pub mod whisper_setup;
 
 pub use config::{Paths, Settings};

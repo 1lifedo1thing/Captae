@@ -80,6 +80,8 @@ export type Job = {
   fail?: Failure;
   /** 只下一段（任务的 fmt 后面也写着「只下 1:23–4:56」） */
   section?: Section;
+  /** 图集（小红书图文、抖音图集）：一共几张、下好几张、其中几张实况、几张没下成 */
+  gallery?: { n: number; done: number; live?: number; failed?: number };
   /** 播放列表 / 多视频帖子：停在 state=pause、phase=probe，等用户选条目 */
   choose?: boolean;
   entries?: Entry[];

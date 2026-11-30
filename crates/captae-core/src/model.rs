@@ -323,6 +323,22 @@ pub enum JobAction {
     Stop,
 }
 
+/// 图集（小红书图文、抖音图集）的进度：一共几张、下好几张、其中几张实况、几张没下成
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GalleryState {
+    pub n: usize,
+    pub done: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub live: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub failed: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Job {
     pub id: JobId,
@@ -421,6 +437,9 @@ pub struct Job {
     /// 只下一段（请求里的 `section`，界面上写「只下 1:23–4:56」）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<Section>,
+    /// 图集：第几张了（界面上写「第 4/9 张」「9 张，其中 1 张实况」「2 张没下成 · 重试这 2 张」）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gallery: Option<GalleryState>,
     #[serde(skip)]
     pub req: AddRequest,
     #[serde(skip)]

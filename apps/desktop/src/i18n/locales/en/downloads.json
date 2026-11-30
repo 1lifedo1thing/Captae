@@ -287,5 +287,25 @@
   "{n}个没加上：{reason}": {
     "one": "{n} wasn't added: {reason}",
     "other": "{n} weren't added: {reason}"
-  }
+  },
+  "读取帖子": "Read the post",
+  "下载原图": "Download original images",
+  "{n}张": {
+    "one": "{n} image",
+    "other": "{n} images"
+  },
+  "{n}张，其中{live}张实况": {
+    "one": "{n} image · Live Photos: {live}",
+    "other": "{n} images · Live Photos: {live}"
+  },
+  "{n}张没下成": {
+    "one": "{n} image didn't download",
+    "other": "{n} images didn't download"
+  },
+  "重试这{n}张": {
+    "one": "Retry this {n}",
+    "other": "Retry these {n}"
+  },
+  "第{i}/{n}张": "Image {i} of {n}",
+  "图片 › Captae": "Pictures › Captae"
 }

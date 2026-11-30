@@ -235,6 +235,37 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
 - **界面**：任务的 `fmt` 后面写「只下 1:23–4:56」（下载列表、详情、插件面板都直接显示 `fmt`），任务上另有 `section` 字段。测试：`model::section_tests`、`ytdlp::tests::args_section`、`agent::tests::section_args`、
   `library::tests::clips_are_not_downloaded`、端到端 `tests/e2e.rs` 的 `section_download`（网页、直链、M3U8、AI 工具、开始超过时长各一次）。
 
+### 4.10 图集：小红书图文、抖音图集（`engine/gallery.rs`、`xiaohongshu.rs`、`douyin.rs` 的 `to_gallery`、`live_photo.rs`，2026-11-30，参考 sdown）
+
+桌面端粘小红书图文笔记、抖音图集的链接也能下（原来报「这是图片帖，用插件下」）。命令行、AI 助手交来的也一样（抖音要看不见的网页，只有桌面端开着时才读得了）。
+- **读取**（`ytdlp::probe_url` 里、yt-dlp 之前）：结果是 `Probed::Gallery`（标题、作者、帖子地址、网站、来源头、每张的原图 / 备用地址 / 实况视频）。
+  - 小红书：短链先跟一次；带这个网站的登录状态请求笔记网页，读 `window.__INITIAL_STATE__`（JS 字面量，字符串外的 `undefined` 换成 null），`note.noteDetailMap[笔记编号].note`。
+    `type` 是 `video` 的交回 yt-dlp；图文的每张从显示地址换成原图 `sns-img-qc.xhscdn.com/<fileId>`（和插件 `sites/xhs.js` 同一条规则），备用一个同尺寸的 JPEG（`?imageView2/2/format/jpg/q/95`，原图是 HEIC 时用它）；
+    实况（`livePhoto`）的视频取 `stream.h264[0].masterUrl`。**要登录**：2026-11-30 实测不登录时网页跳到 404（「当前笔记暂时无法浏览」，error_code 300031）或登录页。
+    所以没有 Captae 里的小红书登录状态（没登录，或者设置成从浏览器读，jar 里没有）时不读，交回 yt-dlp：视频笔记它不登录也能下，图文它报「图片帖」，`ytdlp::probe_url` 再翻成「要登录」。
+    落到登录页报「要登录」；落到 404 / 300031 报「笔记暂时看不了：可能删了，或者链接不完整」（带着登录状态也会这样）。大陆以外 xiaohongshu.com 会跳到 rednote.com，
+    reqwest 换域名跳转时去掉了 Cookie，用 rednote.com 的登录状态再请求一次落到的地址（落到登录页时取 redirectPath）。只认 noteId 对得上的那条笔记；地址只要 http(s)。
+    只在桌面端读（手机上下好的图集现在只会把第一张存进相册，先不做）。
+    测试开关 `CAPTAE_TEST_XHS_ORIGIN=http://127.0.0.1:端口` 把笔记网页改到本机的测试服务上读（只认 127.0.0.1）。
+  - 抖音：`/note/<id>`、`share/note/`、`share/slides/` 和跳到它们的短链，从看不见的网页里读详情（同视频）；`images` 不空就是图集，每张在 `url_list` 里挑 JPEG 那一档（`download_url_list` 带水印不要），
+    实况的视频在 `images[i].video.play_addr`。
+- **下载**（`queue.rs` 的 `run_gallery`）：存进「图片 › Captae › 帖子标题」，`01.jpg`、`02.png`……（扩展名按文件头认，服务器常给 octet-stream；超过 99 张时三位数）。
+  一次 3 张，每张试 3 次（原图不行试备用地址；原图是 HEIC 时先用 JPEG 备用，备用怎么都下不了就留着 HEIC）；先写 `.part` 再改名；按文件头认不出的（CDN 给了 200 的错误页）算没下成，
+  实况视频要是 MP4 / MOV（有 ftyp）；一个文件最大 200MB。已经有的按编号认（01 和 001 是同一张）。任务的 `gallery {n, done, live, failed}` 给界面：下载中写「第 4/9 张 · 已下载 7.4 MB」（速度按平均算），
+  详情的步骤是「读取帖子 → 下载原图 → 放进素材库」；完成写「9 张，其中 1 张实况」。有没下成的任务照样算完成，写「2 张没下成 · 重试这 2 张」：重试重新读一次帖子（图的地址可能过期了），
+  下好的按文件名认、不再下，接着放进上次的文件夹（失败的图集重试也重新读帖子）。一张都没下成才算失败。取消、移除没完成的图集：删掉这次下的、还没进素材库的文件，文件夹空了也删。
+  AI 助手拿到的结果带 `gallery {images, downloaded, live_photos, failed, asset_ids}`；预设里下载之后的步骤对图集不做（记一句）。
+  已知的、没管的：重试时按第几张对文件，帖子在两次之间改过（删了、换了顺序）时会对错；两个同名帖子几乎同时开始下，可能进同一个文件夹（`unique_path` 是开始时才查）。
+- **入库**：每张一条（标题「帖子标题 · 3/9」，来源、网页、作者都是这条帖子；网站名存原文「小红书」「抖音」，显示时翻译），实况的视频是那张图的子素材。每张按「新下载的自动放进分类」走一遍（帖子里的图一般十几张以内）。
+- **实况照片**（`live_photo.rs`）：JPEG 的 EXIF 里加 Apple MakerNote 17 号（MediaGroupUUID），视频原样换成 MOV、`moov` 里接一个 QuickTime 的 `meta`（`com.apple.quicktime.content.identifier`），写同一个编号。
+  两个都先写 `.part` 再改名：先换 JPEG，最后放 MOV（MOV 在就算配好了，重试时按它认）。这个 `meta` 不能是 FullBox（ffmpeg `-movflags use_metadata_tags` 写的是 `udta` 里的 FullBox，AVFoundation 读不到，实测）；MOV 不加 faststart、moov 在最后，往后面接不挪 mdat。
+  图不是 JPEG（PNG、WebP）时不配对，视频照原样存成 `.mp4`。做法参考 chengyi-card-layout 的 live-photo-engine.js（MIT），代码照格式自己写。
+  核对：`work/sdown-ideas/test/b7/livecheck.swift` 用系统的 PHLivePhoto 从两个文件拼实况照片（不读写「照片」图库），ImageIO、AVFoundation 读出的编号一样，拼得出来。没有 still-image-time 轨道，封面就是这张 JPEG。
+- **没做的**：计划里的「在抖音验证窗口里过了验证时，把网页那次请求到的详情留 10 分钟、接着下不用再开看不见的网页」没做：要往验证窗口里注入接回复的脚本，
+  而这个脚本交出回复时会让页面跳走，打断正在做的验证。验证过以后看不见的网页和验证窗口用同一份存储，重新读一般一次就过。
+- 实测（隐藏的测试版，`test/b7_real.py`，本机假的小红书笔记）：认成图集、2 张 + 1 张实况、1 张没下成、文件名、素材库一张一条和子素材、系统认实况、「重试这 1 张」只下缺的，都过。
+  真的小红书（要登录）、抖音图集另外实测。
+
 ## 5. 登录和人机验证
 
 原则：用户自己登录、自己点验证，Captae 只是把登录状态交给下载引擎。不自动破解验证码，不绕过 DRM。登录状态有三个来源，按这个顺序用：

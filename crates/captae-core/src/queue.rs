@@ -416,6 +416,7 @@ impl Core {
             asset_id: None,
             tmp: None,
             section: req.section,
+            gallery: None,
             req,
             meta: None,
         };
@@ -516,8 +517,17 @@ impl Core {
                 self.done.lock().unwrap().remove(&id);
                 self.emit(Event::JobRemoved { id });
             }
-            JobAction::Retry if st == JobState::Failed => {
+            JobAction::Retry if st == JobState::Failed || (st == JobState::Done && h.snapshot().gallery.is_some_and(|g| g.failed > 0)) => {
                 h.update(|j| {
+                    // 图集重试（失败的、完成但有没下成的）：重新读一次帖子（图的地址可能过期了），已经下好的不再下（engine::gallery::existing）
+                    if let Some(g) = j.gallery.clone() {
+                        j.meta = None;
+                        j.done_at = None;
+                        j.when = None;
+                        if g.failed > 0 && g.failed < g.n {
+                            j.log(tr!("重新下没下成的 {n} 张", n = g.failed));
+                        }
+                    }
                     j.state = JobState::Queue;
                     j.err = None;
                     j.fail = None;
@@ -711,8 +721,19 @@ impl Core {
         // 已经进了素材库的（下完了、正在执行预设里下载之后的步骤时被取消）：文件是用户的素材，不删，只停掉后面的步骤
         if j.state != JobState::Done && j.asset_id.is_none() {
             if let Some(p) = &j.path {
-                let _ = std::fs::remove_file(p);
-                let _ = std::fs::remove_file(format!("{}.aria2", p.display()));
+                if j.gallery.is_some() && p.is_dir() {
+                    // 图集：文件夹是这个任务建的。已经进了素材库的（上次下好的）留着
+                    for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+                        let f = e.path();
+                        if f.is_file() && !matches!(self.lib.by_path(&f), Ok(Some(_))) {
+                            let _ = std::fs::remove_file(&f);
+                        }
+                    }
+                    let _ = std::fs::remove_dir(p);
+                } else {
+                    let _ = std::fs::remove_file(p);
+                    let _ = std::fs::remove_file(format!("{}.aria2", p.display()));
+                }
             }
         }
     }
@@ -999,6 +1020,21 @@ impl Core {
                         }
                     }
                     match res? {
+                        ytdlp::Probed::Gallery(g) => {
+                            // 图集（小红书图文、抖音图集）：存下来，下载那一步一张一张下（run_gallery）
+                            let _ = tokio::fs::write(&info_json, serde_json::to_vec(&g).unwrap_or_default()).await;
+                            let (n, live) = (g.items.len(), g.live_count());
+                            let site = crate::i18n::dynamic(&g.site);
+                            h.update(|j| {
+                                j.title = if g.title.trim().is_empty() { tr!("{site} 的 {n} 张图", site = site, n = n) } else { g.title.clone() };
+                                j.untitled = false;
+                                j.thumb = g.items.first().map(|i| i.alt.clone().unwrap_or_else(|| i.url.clone()));
+                                j.fmt = tr!("图集 · {n} 张", n = n);
+                                j.gallery = Some(crate::model::GalleryState { n, done: 0, live, failed: 0 });
+                                j.meta = Some(crate::engine::MediaInfo { title: Some(g.title.clone()), uploader: g.author.clone(), webpage_url: Some(g.page.clone()), extractor: Some(g.site.clone()), ..Default::default() });
+                                j.log(if live > 0 { tr!("这是图集，一共 {n} 张，其中 {live} 张是实况", n = n, live = live) } else { tr!("这是图集，一共 {n} 张", n = n) });
+                            });
+                        }
                         ytdlp::Probed::List { title, entries, .. } => {
                             // 播放列表、多视频帖子：停下来等用户选（state=pause + phase=probe + choose）
                             let n = entries.len();
@@ -1143,6 +1179,9 @@ impl Core {
         }
 
         // ---- 2. 下载 ----
+        if h.snapshot().gallery.is_some() {
+            return self.run_gallery(&h, &ctx, &info_json).await;
+        }
         if eng == Engine::YtDlp && ytdlp::Shape::of(h.snapshot().meta.as_ref()).image && !req.audio_only {
             kind_hint = "image";
         }
@@ -1317,6 +1356,144 @@ impl Core {
 
         self.finish_done(&h, &path, asset_id, media.as_ref());
         Ok(())
+    }
+
+    /// 图集：一张一张下进「图片 › Captae › 帖子标题」（01.jpg、02.jpg……），每张一条素材，来源都是这条帖子；实况的视频（配成苹果实况照片的 .mov）挂在那张图下面。
+    /// 有没下成的：任务照样算完成，写「N 张没下成」，「重试这 N 张」重新读一次帖子、只下缺的（下好的按文件名认）。一张都没下成才算失败
+    async fn run_gallery(&self, h: &JobHandle, ctx: &Ctx, info_json: &Path) -> Result<()> {
+        let snap = h.snapshot();
+        let g: crate::engine::gallery::Gallery = match tokio::fs::read(info_json).await.ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            Some(g) => g,
+            None => {
+                // 存的图集信息没了（排队时 Captae 重开过）：再读一次
+                let nh = h.clone();
+                let note = move |s: String| {
+                    nh.update(|j| j.warn(s));
+                };
+                let pr = ytdlp::ProbeReq { url: &snap.url, headers: &snap.req.headers, item: None, record_live: false, note: &note, auth: Some(&ctx.auth).filter(|a| !a.is_empty()), extra: vec![] };
+                match ytdlp::probe_url(&ctx.tools, &ctx.http, &pr).await? {
+                    ytdlp::Probed::Gallery(g) => g,
+                    _ => bail!(tr!("这条帖子现在读出来不是图集了，重新粘一次链接试试")),
+                }
+            }
+        };
+        let n = g.items.len();
+        let base = snap.req.output_dir.clone().or_else(|| Some(PathBuf::from(&ctx.settings.save_dir)).filter(|p| !p.as_os_str().is_empty())).unwrap_or_else(|| self.paths.dir_for_kind("image").to_path_buf());
+        // 重试：接着放进上次的文件夹
+        let dir = match snap.path.clone().filter(|p| p.is_dir()) {
+            Some(d) => d,
+            None => crate::util::unique_path(base.join(crate::util::safe_name(&snap.title))),
+        };
+        tokio::fs::create_dir_all(&dir).await?;
+        h.update(|j| {
+            j.phase = Phase::Dl;
+            j.path = Some(dir.clone());
+            j.got = 0.0;
+            j.gallery = Some(crate::model::GalleryState { n, done: 0, live: g.live_count(), failed: 0 });
+            j.log(tr!("开始下载§任务记录"));
+            // 预设里下载之后的步骤（转换、字幕……）对一组图不适用：跳过，记一句
+            if j.req.preset.is_some() {
+                j.warn(tr!("这是图集，预设里下载之后的步骤不做"));
+            }
+        });
+        self.persist_queue();
+        let h2 = h.clone();
+        let (mut done, mut bad) = (0usize, 0usize);
+        let started = std::time::Instant::now();
+        let env = crate::engine::gallery::Env::of(ctx);
+        let res = crate::engine::gallery::download(&env, &g, &dir, |_, ok, bytes| {
+            if ok {
+                done += 1;
+            } else {
+                bad += 1;
+            }
+            // 速度按从开始到现在的平均算（一张一张整个下，没有逐块的进度）
+            let secs = started.elapsed().as_secs_f64().max(0.5);
+            h2.update(|j| {
+                if let Some(s) = j.gallery.as_mut() {
+                    s.done = done;
+                    s.failed = bad;
+                }
+                j.got = mb(bytes as f64);
+                j.speed = j.got / secs;
+            });
+        })
+        .await;
+        h.update(|j| j.speed = 0.0);
+        // 入库：每张一条；实况视频是那张图的子素材。已经在库里的（重试时）按路径认，不重复
+        let snap = h.snapshot();
+        let (mut first, mut failed, mut live) = (None, 0usize, 0usize);
+        for (k, r) in res.iter().enumerate() {
+            let Some(got) = r else {
+                failed += 1;
+                continue;
+            };
+            let id = self.ingest_gallery_item(&snap, &g, k, &got.image, None).await?;
+            first.get_or_insert(id);
+            if let Some(v) = &got.live {
+                self.ingest_gallery_item(&snap, &g, k, v, Some(id)).await?;
+                live += 1;
+            }
+        }
+        let Some(first) = first else {
+            h.update(|j| j.gallery = Some(crate::model::GalleryState { n, done: 0, live: 0, failed: n }));
+            return Err(anyhow!(crate::errors::Failure::new(crate::errors::ErrorCode::Network, tr!("这条帖子的图一张都没下成，过一会儿再试"), format!("gallery: all {n} failed: {}", g.page))));
+        };
+        let total: u64 = std::fs::read_dir(&dir).map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()).unwrap_or(0);
+        h.update(|j| {
+            j.gallery = Some(crate::model::GalleryState { n, done: n - failed, live, failed });
+            j.size = mb(total as f64);
+            j.got = j.size;
+            j.asset_id = Some(first);
+            if failed > 0 {
+                j.warn(tr!("{n} 张没下成，可以点「重试」只下这几张", n = failed));
+            }
+        });
+        let _ = tokio::fs::remove_file(info_json).await;
+        self.finish_done(h, &dir, first, None);
+        Ok(())
+    }
+
+    /// 图集里的一张（或它的实况视频）进素材库：标题「帖子标题 · 3/9」，来源是这条帖子
+    async fn ingest_gallery_item(&self, job: &Job, g: &crate::engine::gallery::Gallery, k: usize, path: &Path, parent: Option<i64>) -> Result<i64> {
+        if let Ok(Some(a)) = self.lib.by_path(path) {
+            return Ok(a.id);
+        }
+        let tools = self.toolbox();
+        let probe = crate::ffmpeg::probe(&tools, path).await.unwrap_or_default();
+        let kind = if probe.kind.is_empty() { detect::media_kind_of_ext(&path.extension().unwrap_or_default().to_string_lossy()).to_string() } else { probe.kind.clone() };
+        let thumb = if kind == "video" || kind == "image" {
+            let t = self.paths.thumbs.join(format!("{}.jpg", now_ms()));
+            crate::ffmpeg::thumbnail(&tools, path, &kind, probe.duration, &t).await.ok().map(|_| t)
+        } else {
+            None
+        };
+        let n = g.items.len();
+        let a = NewAsset {
+            kind,
+            title: format!("{} · {}/{n}", job.title, k + 1),
+            description: String::new(),
+            source_url: job.url.clone(),
+            page_url: g.page.clone(),
+            site: g.site.clone(),
+            uploader: g.author.clone().unwrap_or_default(),
+            path: path.to_path_buf(),
+            format: probe.format.clone(),
+            width: probe.width,
+            height: probe.height,
+            duration: probe.duration,
+            size: tokio::fs::metadata(path).await.map(|m| m.len()).unwrap_or(0),
+            thumb,
+            tags: vec![],
+            parent_id: parent,
+            live: false,
+            clip: false,
+        };
+        let id = self.lib.add(&a)?;
+        if parent.is_none() {
+            crate::categorize::on_added(self, id);
+        }
+        Ok(id)
     }
 
     /// 这个任务不再只下一段（其实是整个视频、截不了）：去掉时间段，入库时就不当成片段、标题不带时间段；
@@ -1953,6 +2130,7 @@ impl Core {
                         j.needs_login = j.fail.as_ref().is_some_and(|f: &crate::errors::Failure| matches!(f.code, crate::errors::ErrorCode::NeedLogin | crate::errors::ErrorCode::NeedVerify));
                         j.retry_at = saved["retryAt"].as_i64();
                         j.playlist = serde_json::from_value(saved["playlist"].clone()).ok();
+                        j.gallery = serde_json::from_value(saved["gallery"].clone()).ok();
                     } else if let Some(rec) = serde_json::from_value::<Rec>(saved["rec"].clone()).ok().filter(|r| r.raw.is_some()) {
                         // 退出时还在录直播（或者正在保存录到的部分）：这次不重新录，开始以后把录到的部分整理好（recover_recording）
                         let raw = rec.raw.clone().unwrap_or_default();
@@ -2337,7 +2515,7 @@ mod tests {
         assert!(usable(&Probe { kind: "audio".into(), has_audio: true, duration: Some(30.0), ..Default::default() }));
         assert_eq!(not_media("x").code, crate::errors::ErrorCode::NoMedia);
         // mgtv-55e8de：网页说 80 分钟，下到的只有 5 分钟
-        let mut j = Job { id: 1, title: "我家那闺女2026".into(), src: String::new(), url: "https://www.mgtv.com/b/899395/24812225.html".into(), plat: None, eng: Engine::YtDlp, fmt: String::new(), dur: String::new(), thumb: None, audio: false, size: 0.0, got: 0.0, speed: 0.0, state: JobState::Run, phase: Phase::Dl, pri: 0, boost: false, err: None, fail: None, choose: false, entries: vec![], playlist: None, retry_at: None, auto_retries: 0, probe_args: vec![], needs_login: false, live: false, rec: None, when: None, untitled: false, probe_at: None, from: None, done_at: None, log: vec![], segs: vec![], tries: vec![], vars: vec![], v_idx: 0, pick_until: None, merge: 0.0, path: None, asset_id: None, tmp: None, section: None, req: AddRequest::default(), meta: Some(crate::engine::MediaInfo { duration: Some(4849.0), ..Default::default() }) };
+        let mut j = Job { id: 1, title: "我家那闺女2026".into(), src: String::new(), url: "https://www.mgtv.com/b/899395/24812225.html".into(), plat: None, eng: Engine::YtDlp, fmt: String::new(), dur: String::new(), thumb: None, audio: false, size: 0.0, got: 0.0, speed: 0.0, state: JobState::Run, phase: Phase::Dl, pri: 0, boost: false, err: None, fail: None, choose: false, entries: vec![], playlist: None, retry_at: None, auto_retries: 0, probe_args: vec![], needs_login: false, live: false, rec: None, when: None, untitled: false, probe_at: None, from: None, done_at: None, log: vec![], segs: vec![], tries: vec![], vars: vec![], v_idx: 0, pick_until: None, merge: 0.0, path: None, asset_id: None, tmp: None, section: None, gallery: None, req: AddRequest::default(), meta: Some(crate::engine::MediaInfo { duration: Some(4849.0), ..Default::default() }) };
         let got = Probe { kind: "video".into(), width: Some(1280), height: Some(720), duration: Some(300.0), ..Default::default() };
         let f = preview_after(&j, &got).unwrap();
         assert_eq!((f.code, f.message.as_str()), (crate::errors::ErrorCode::NeedLogin, "这是会员内容，没登录只能下到 5 分钟的试看片段，完整版要登录开了会员的芒果TV 账号"));

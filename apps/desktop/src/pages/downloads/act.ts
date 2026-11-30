@@ -65,7 +65,7 @@ export function runFail(j: Job, a: FailAction) {
 
 /** 下好的能生成字幕：进了素材库、不是图片、不是录直播（录的直播一般很长，要的话去素材库里做） */
 export function canSubtitle(j: Job) {
-  return j.assetId != null && !j.rec && !/\.(png|jpe?g|webp|avif|gif|heic|heif|bmp|tiff?|svg|ico)$/i.test(j.path ?? "");
+  return j.assetId != null && !j.rec && !j.gallery && !/\.(png|jpe?g|webp|avif|gif|heic|heif|bmp|tiff?|svg|ico)$/i.test(j.path ?? "");
 }
 
 /** 任务行右边「更多」菜单的内容 */

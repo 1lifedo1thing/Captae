@@ -225,6 +225,8 @@ pub enum Probed {
     Video { info: MediaInfo, raw: Value, playlist: Option<PlaylistRef>, extra: Vec<String> },
     /// 播放列表、多视频帖子：等用户选条目。`id` 是列表本身的编号（Instagram 多图帖子是帖子的短编号，插件拿它比对是不是这条帖子）
     List { title: Option<String>, entries: Vec<Entry>, id: Option<String> },
+    /// 图集（小红书图文笔记、抖音图集）：不走 yt-dlp，engine/gallery.rs 一张一张下
+    Gallery(crate::engine::gallery::Gallery),
 }
 
 pub fn is_youtube(url: &str) -> bool {
@@ -467,7 +469,13 @@ pub async fn probe_url(tools: &Toolbox, http: &reqwest::Client, r: &ProbeReq<'_>
         tracing::info!("10 分钟内读过 {}，直接用上次读到的信息", r.url);
         return Ok(v);
     }
-    let v = probe_url_uncached(tools, http, r).await?;
+    let v = match probe_url_uncached(tools, http, r).await {
+        // 小红书的图文笔记：没有 Captae 里的小红书登录状态时交给了 yt-dlp，它只会说是图片帖；登录了 Captae 就能下（xiaohongshu.rs）
+        Err(f) if f.reason.as_deref() == Some("image_post") && (crate::xiaohongshu::note_id(r.url).is_some() || crate::xiaohongshu::is_short(r.url)) => {
+            return Err(errors::by_code(errors::ErrorCode::NeedLogin, r.url, format!("xiaohongshu image note needs sign-in in Captae: {}", f.raw)));
+        }
+        x => x?,
+    };
     if let Some(k) = key {
         probe_remember(k, &v);
     }
@@ -486,7 +494,11 @@ async fn probe_url_uncached(tools: &Toolbox, http: &reqwest::Client, r: &ProbeRe
         }
         None => crate::detect::canonical(r.url),
     };
-    // 抖音的视频：yt-dlp 读不了，从看不见的网页里读（只有桌面端有，见 douyin.rs）
+    // 小红书的图文笔记：读网页里的笔记数据，读成图集（xiaohongshu.rs）；视频笔记照旧交给 yt-dlp
+    if let Some(res) = crate::xiaohongshu::probe(http, &start, r.auth.map(|a| a.jar()).as_ref()).await {
+        return res.map(Probed::Gallery);
+    }
+    // 抖音的视频、图集：yt-dlp 读不了，从看不见的网页里读（只有桌面端有，见 douyin.rs）
     if let Some(res) = crate::douyin::probe(http, &start, r.note).await {
         return res;
     }
@@ -523,6 +535,7 @@ async fn probe_url_uncached(tools: &Toolbox, http: &reqwest::Client, r: &ProbeRe
                     };
                     return Ok(Probed::Video { info, raw, playlist, extra });
                 }
+                Interp::Done(g @ Probed::Gallery(_)) => return Ok(g),
                 Interp::Done(Probed::List { title, mut entries, id }) => {
                     if bilibili_parts(&url) {
                         name_bilibili_parts(http, &url, &mut entries).await;

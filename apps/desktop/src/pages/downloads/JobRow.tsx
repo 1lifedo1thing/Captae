@@ -254,12 +254,20 @@ function Block({ j, view, waitKind, site, ahead, shake, onAskCancel }: BlockProp
         <div className="cp-block cp-stats">
           {j.rec?.interrupted ? <span className="warn">{t("录制被中断，录到的已保存")}</span> : <span className="ok">{j.rec?.full ? t("录满设定的时长，自动停止") : t("已完成")}</span>}
           {j.rec?.secs != null && <span>{t("录了{time}", { time: clock(j.rec.secs) })}</span>}
+          {j.gallery && <span>{j.gallery.live ? t("{n}张，其中{live}张实况", { n: j.gallery.done, live: j.gallery.live }) : t("{n}张", { n: j.gallery.done })}</span>}
+          {j.gallery?.failed ? <span className="warn">{t("{n}张没下成", { n: j.gallery.failed })}</span> : null}
           {j.size > 0 && <span>{mb(j.size)}</span>}
           {/* j.when 是后端按当时的语言写好的（旧任务没有 doneAt 时用） */}
           <span>{whenLabel(j.doneAt, j.when ?? "")}</span>
           <button className="cp-link" onClick={() => revealJob(j)}>
             {t(REVEAL)}
           </button>
+          {/* 图集有没下成的：重新读一次帖子，只下缺的那几张 */}
+          {j.gallery?.failed ? (
+            <button className="cp-link" onClick={() => jobAction(j.id, "retry")}>
+              {t("重试这{n}张", { n: j.gallery.failed })}
+            </button>
+          ) : null}
           {/* 下完以后接着做的事：给它生成字幕（打开素材库详情里「字幕」那一页；图片、录直播没有）。「在素材库查看」在右边详情的主按钮和「更多」菜单里 */}
           {canSubtitle(j) && (
             <button className="cp-link" onClick={() => go("library", { asset: j.assetId!, tool: "subtitle" })}>
@@ -316,7 +324,14 @@ function BarBlock({ j, view, ahead }: { j: Job; view: View; ahead: number }) {
         label={view === "merge" ? t("处理进度") : t("下载进度")}
       />
       <div className="cp-stats">
-        {view === "dl" && (
+        {view === "dl" && j.gallery && (
+          <>
+            <span className="pct">{t("第{i}/{n}张", { i: Math.min(j.gallery.n, j.gallery.done + 1), n: j.gallery.n })}</span>
+            <span>{t("已下载{size}", { size: mb(j.got) })}</span>
+            {seg.retry > 0 && <span className="warn">{t("网络有点不稳，正在自动重试")}</span>}
+          </>
+        )}
+        {view === "dl" && !j.gallery && (
           <>
             {j.size > 0 && <span className="pct">{Math.floor(p * 100)}%</span>}
             <span>{j.size > 0 ? `${mb(j.got)} / ${mb(j.size)}` : t("已下载{size}", { size: mb(j.got) })}</span>
