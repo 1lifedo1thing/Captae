@@ -327,6 +327,26 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   直接 `force_style='FontName=…'`：macOS 冬青黑体（Hiragino Sans GB，GB18030，繁体也有）/ Hiragino Sans / Apple SD Gothic Neo，Windows 微软雅黑 / Yu Gothic / Malgun Gothic，
   Linux Noto Sans CJK SC / JP / KR。ASS 有自己的样式，不动。
   Linux 上系统没装这种文字的字体时（`fc-list :lang=zh-cn|ja|ko` 查不到），指定字体也没用（fontconfig 退回 DejaVu，照样方框），先报「先装 fonts-noto-cjk」、不烧；fc-list 不在时不拦。
+  **双语字幕**（`SubOpts.bilingual`，2026-11-30，参考 sdown）：翻译打开时字幕面板多一行「字幕里写：只要译文 / 原文 + 译文」（记住上次选的，AI 助手的 subtitle 工具是 `bilingual`）。
+  SRT / VTT 一句两行、译文在上（原文和译文一样的只写一行），TXT 两行一组、组间空一行，文件名「视频.中文-en.srt」；逐句字幕表照旧原文、译文各存一份，文字稿只放译文。
+  嵌进画面时写一份 ASS（`bilingual_ass`）：画布就是视频画面的大小，按转正以后的宽高（`ffmpeg::display_size`：手机竖着拍的常常存成横的、带转 90 度的标记），
+  读不出画面大小时不猜（竖屏按横屏写会被压扁），照一句两行的 SRT 烧。字号、边距按短边算（1080 宽的竖屏和 1080p 横屏字一样大：译文 60、原文 42）；译文粗一点、白色，原文细一点、浅灰；一句一条「译文\N{\rOrig}原文」，两行总在一起
+  （分成两条事件时 libass 按碰撞摆，长句折行以后上下会乱）；字体按各自的文字选（同上，西文用 Helvetica / Arial / DejaVu Sans）；花括号、反斜杠换成全角的，不当成 ASS 命令（认字体时这三个不算中文）。
+  Linux 上没有中日韩字体时照样先报、不烧（ASS 也查文字）。
+- **显卡编码**（`ffmpeg.rs` 的 `Job::run`、`video_encoder`，2026-11-30，参考 sdown）：重新编码成 H.264 的地方（素材库的转换格式、嵌字幕、精确剪、拼接、剪出这一句，
+  还有下载完转成 MP4、只下一段的截取、预设里的转换）都写的 libx264，
+  设置「下载」一组的「用显卡加速转换」开着（默认开，`hwEncode`）时 `Job::run` 换成显卡的编码器：macOS `h264_videotoolbox`，Windows 依次试 `h264_nvenc`、`h264_qsv`、`h264_amf`，
+  Linux `h264_nvenc`、`h264_vaapi`（`/dev/dri/renderD128` 起找设备，滤镜后面接 `format=nv12,hwupload`；碰上 `-filter_complex` 的拼接不换）。
+  第一次用时跑 `ffmpeg -encoders`，列出来的再试编 3 帧（编译时带了 nvenc 不等于有那块显卡，15 秒没好算不能用），结果按 ffmpeg 的路径记住；同时开了几个转换时只试一次。
+  VideoToolbox 的 `-q:v` 只有 Apple 芯片支持（Intel Mac 报 qscale not available，附带的 ffmpeg 也只有 arm64 版），自己指定 x86_64 的 ffmpeg 时试编码过不了，照用 libx264。
+  画质按 libx264 的 crf 换算（crf 20 → VideoToolbox `-q:v 65`、nvenc `-cq 23`、qsv `-global_quality 23`、amf `-qp_i 21 -qp_p 23`、vaapi `-qp 23`）；另给了码率（剪辑的「码率」）时不加恒定画质。
+  实测（20 秒 1080p 真实视频，Apple Silicon，SSIM 对原片）：libx264 crf 20 7.2MB / 0.994 / 2.7 秒；VideoToolbox q65 9.4MB / 0.987 / 1.1 秒，q70 12.9MB / 0.991，q75 15.9MB / 0.993
+  （≈ libx264 crf 23 的画质、2.85 倍大）。VideoToolbox 同样大小时画质差一截，取 65：快一倍多、文件大三成、看不出差别。
+  显卡编不了（驱动、分辨率超出上限、这块卡不认某个参数）时任务说明写「换成普通编码重来」（`tasks::note`：任务里的一个 task-local，深处的步骤不用一路传 Reporter；
+  素材库的处理进度里跟在百分比后面），用原来的参数再跑一次，不报失败。不退回的：Captae 正在退出（ffmpeg 是被结束的，再起一个 libx264 会留在后台）、
+  磁盘满、没有写入权限、找不到文件、源文件读不了（换编码器也一样）。连着失败 2 次（比如 4K 以上超出它的上限）这次打开 Captae 就不再用显卡。
+  下载、预设这些不在素材库任务里的，换回普通编码只记日志。拼接时比对视频流的 encoder 标签：一段显卡编、一段 libx264 编的（剪出几句时有一句退回了）参数集不同，不直接接、重新编码。
+  高级模式带了额外 ffmpeg 参数的不换。附带的 ffmpeg：macOS 的带 VideoToolbox；Windows、Linux 的 BtbN 版带不带 nvenc、qsv、amf、vaapi 等 Devin 的虚拟机上核对，不带的那个平台就一直用 libx264。
   三个平台实测（Devin，0.4.0 包里的 ffmpeg）：Windows 走 DirectWrite，不指定也会补字（中文补成微软正黑 UI），指定后直接用微软雅黑 / Yu Gothic / Malgun Gothic；
   Ubuntu 没装中日韩字体时不管指不指定都是方框（和 issue #5 一样），装了 fonts-noto-cjk 后不指定会把中文、韩文都补成日文字形，指定后各用各的。
   macOS 26.6（AssetsV2 里没有下载好的苹方）原样复现了 issue #5：不指定时中文全是方框（打开 PingFangUI.ttc 失败几千次、找不到别的补字字体），日文、韩文碰巧补到了ヒラギノ、Apple SD Gothic Neo；指定后三种都直接读 /System/Library/Fonts 里的字体，正常。

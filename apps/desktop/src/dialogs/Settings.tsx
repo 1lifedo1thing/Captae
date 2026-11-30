@@ -100,6 +100,15 @@ function Body({ s, open }: { s: Settings; open: boolean }) {
           />
         </Row>
         <SaveDir s={s} />
+        <div className="cp-set-sw">
+          <Switch
+            placement="end"
+            label={t("用显卡加速转换")}
+            description={t("转换格式、把字幕嵌进画面时用显卡编码，快很多，文件稍大；显卡编不了时自动换回普通编码")}
+            checked={s.hwEncode ?? true}
+            onChange={(e) => setSettings({ hwEncode: e.target.checked })}
+          />
+        </div>
       </div>
 
       <LoginSites s={s} open={open} />

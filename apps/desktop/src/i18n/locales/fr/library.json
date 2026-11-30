@@ -509,5 +509,9 @@
   "文件已复制": "Fichier copié",
   "可以粘贴到剪辑软件或文件管理器里": "Vous pouvez le coller dans un logiciel de montage ou le gestionnaire de fichiers",
   "可以粘贴到访达或剪辑软件里": "Vous pouvez le coller dans le Finder ou un logiciel de montage",
-  "可以粘贴到文件资源管理器或剪辑软件里": "Vous pouvez le coller dans l’Explorateur de fichiers ou un logiciel de montage"
+  "可以粘贴到文件资源管理器或剪辑软件里": "Vous pouvez le coller dans l’Explorateur de fichiers ou un logiciel de montage",
+  "字幕里写": "Les sous-titres affichent",
+  "只要译文": "Traduction seule",
+  "原文 + 译文": "Original + traduction",
+  "另存一份新视频，原文件不变。译文在上，原文在下、小一号": "Enregistre une nouvelle vidéo, l’original reste intact. La traduction en haut, l’original en dessous en plus petit"
 }

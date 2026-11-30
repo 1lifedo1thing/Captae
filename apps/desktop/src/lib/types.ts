@@ -118,6 +118,8 @@ export type Settings = {
   aiAutoCategorize?: boolean;
   /** 分类时，看不出内容的素材附上封面给模型看 */
   aiSendCovers?: boolean;
+  /** 重新编码成 H.264 时先用显卡（转换、嵌字幕、精确剪、拼接），默认开；显卡编不了自动换回普通编码 */
+  hwEncode?: boolean;
   ytdlpPath: string;
   ffmpegPath: string;
   aria2Path?: string;

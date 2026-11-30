@@ -503,5 +503,9 @@
   "文件已复制": "File copied",
   "可以粘贴到剪辑软件或文件管理器里": "You can paste it into a video editor or your file manager",
   "可以粘贴到访达或剪辑软件里": "You can paste it into Finder or a video editor",
-  "可以粘贴到文件资源管理器或剪辑软件里": "You can paste it into File Explorer or a video editor"
+  "可以粘贴到文件资源管理器或剪辑软件里": "You can paste it into File Explorer or a video editor",
+  "字幕里写": "Subtitles show",
+  "只要译文": "Translation only",
+  "原文 + 译文": "Original + translation",
+  "另存一份新视频，原文件不变。译文在上，原文在下、小一号": "Saves a new video and leaves the original as is. Translation on top, original below in a smaller size"
 }

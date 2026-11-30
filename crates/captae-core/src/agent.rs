@@ -162,6 +162,7 @@ pub const TOOLS: &[ToolDef] = &[
                 "language": {"type": "string", "description": "Language code, such as zh or en. Leave it out to detect it automatically"},
                 "format": {"type": "string", "enum": ["srt", "vtt", "txt"], "default": "srt"},
                 "translate_to": {"type": "string", "description": "Language to translate into. Requires the user to set up a translation service in Captae's settings"},
+                "bilingual": {"type": "boolean", "default": false, "description": "With translate_to: keep the original under each translated line (two lines per subtitle; when burned in, the original is smaller)"},
                 "burn": {"type": "boolean", "default": false, "description": "Also make a copy of the video with the subtitles burned in"}
             })), output_props("subtitle file"))})
         },
@@ -691,6 +692,7 @@ async fn dispatch(core: &Core, client: &str, name: &str, a: &Value, adv: bool) -
                 format: s(a, "format").unwrap_or_else(|| "srt".into()),
                 translate_to: s(a, "translate_to"),
                 model: None,
+                bilingual: flag(a, "bilingual"),
             };
             let dst = match s(a, "output") {
                 Some(out) => Some(resolve_output(&p, &out, crate::subtitle::render(&[], &o.format)?.1, adv, flag(a, "overwrite"))?),
@@ -716,7 +718,7 @@ async fn dispatch(core: &Core, client: &str, name: &str, a: &Value, adv: bool) -
                     let mut v = serde_json::to_value(&r)?;
                     // 嵌进画面用字幕内容本身（导出成 TXT 也能烧录）
                     if burn {
-                        let burned = crate::subtitle::burn(&c2, &p2, &r.list, |x| rep.pct(0.6 + x * 0.4)).await?;
+                        let burned = crate::subtitle::burn_result(&c2, &p2, &r, |x| rep.pct(0.6 + x * 0.4)).await?;
                         let bid = c2.import_file(&burned, Some(id), None).await?;
                         v["burned_path"] = json!(burned);
                         v["burned_asset_id"] = json!(bid);

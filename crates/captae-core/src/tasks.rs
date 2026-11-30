@@ -186,6 +186,21 @@ pub struct TaskStatus {
     pub src: Option<String>,
 }
 
+tokio::task_local! {
+    /// 正在跑的那个任务（run_task_as 里设）：深处的步骤（ffmpeg.rs 显卡编不了、换回普通编码）不用一路传 Reporter 也能写一句说明
+    static CURRENT: Reporter;
+}
+
+/// 给正在跑的任务写一句说明（进度不变）；不在任务里（命令行直接调、测试）时只记日志
+pub fn note(msg: impl Into<String>) {
+    let msg = msg.into();
+    tracing::info!("{msg}");
+    let _ = CURRENT.try_with(|r| {
+        let p = r.status.lock().unwrap().pct / 100.0;
+        r.progress(p, msg, None);
+    });
+}
+
 #[derive(Clone)]
 pub struct Reporter {
     core: Core,
@@ -305,7 +320,7 @@ impl Core {
         };
         // 取消时直接丢掉正在跑的 future：子进程都是 kill_on_drop，需要额外收尾的步骤自己挂 drop guard（写文件的用 Partial）
         let r = tokio::select! {
-            r = f(rep.clone()) => r,
+            r = CURRENT.scope(rep.clone(), f(rep.clone())) => r,
             _ = cancel.cancelled() => Err(anyhow!(CANCELLED)),
         };
         self.tasks.cancels.lock().unwrap().remove(&id);

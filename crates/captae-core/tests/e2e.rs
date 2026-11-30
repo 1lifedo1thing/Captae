@@ -101,6 +101,8 @@ async fn end_to_end() {
     // 界面语言设成中文：下面的断言是按中文写的，不管这台电脑是什么语言（i18n.rs）
     Settings { pick_seconds: 1, threads: 4, language: "zh-CN".into(), ..Default::default() }.save(&paths.settings()).unwrap();
     let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+    // 显卡编码有自己的测试（ffmpeg.rs）；这里走 libx264，换回普通编码时进度会回到 0，下面「进度只增不减」的断言才对
+    core.patch_settings(&json!({"hwEncode": false})).unwrap();
     let mut events = core.subscribe();
 
     // 1. aria2 直链，MOV → MP4
@@ -301,6 +303,8 @@ async fn section_download() {
     paths.ensure().unwrap();
     Settings { pick_seconds: 1, threads: 4, language: "zh-CN".into(), ..Default::default() }.save(&paths.settings()).unwrap();
     let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+    // 显卡编码有自己的测试（ffmpeg.rs）；这里走 libx264，换回普通编码时进度会回到 0，下面「进度只增不减」的断言才对
+    core.patch_settings(&json!({"hwEncode": false})).unwrap();
     let dur = |p: PathBuf| {
         let c = core.clone();
         async move { ffmpeg::probe(&c.toolbox(), &p).await.unwrap().duration.unwrap() }

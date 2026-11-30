@@ -383,8 +383,8 @@ async fn task_subtitle(st: State<'_, App>, id: i64, opts: SubOpts, burn: bool) -
             let mut v = serde_json::to_value(&r)?;
             v["preview"] = json!(r.list.iter().take(6).map(|c| (captae_core::util::clock(c.start).max("0:00".into()), c.text.clone())).collect::<Vec<_>>());
             if burn {
-                // 导出的格式可能是 TXT（没有时间轴），烧录一律用字幕内容另写的 SRT
-                let b = captae_core::subtitle::burn(&c2, &p2, &r.list, |x| rep.pct(0.6 + x * 0.4)).await?;
+                // 导出的格式可能是 TXT（没有时间轴），烧录用字幕内容另写一份：平常是 SRT，双语是两种样式的 ASS（subtitle::burn_result）
+                let b = captae_core::subtitle::burn_result(&c2, &p2, &r, |x| rep.pct(0.6 + x * 0.4)).await?;
                 v["burnedId"] = json!(c2.import_file(&b, Some(id), None).await?);
                 v["burned"] = json!(b);
             }

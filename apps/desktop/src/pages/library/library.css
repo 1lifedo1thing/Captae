@@ -667,6 +667,10 @@
 .lib-srt {
   max-height: 180px;
 }
+/* 双语字幕的预览：一句两行（译文、原文）照原样换行 */
+.lib-srt span {
+  white-space: pre-line;
+}
 .lib-srt .more {
   margin: 6px 0 0;
   font-size: 11.5px;
@@ -1165,4 +1169,20 @@
   .lib-cue-line > :last-child {
     transition: none;
   }
+}
+
+/* 字幕面板：翻译打开时「字幕里写：只要译文 / 原文 + 译文」那一行（标题在左、分段控件占满右边） */
+.lib-subopt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -2px 0 2px;
+  padding-left: 2px;
+}
+.lib-subopt .lib-flabel {
+  flex: none;
+  margin: 0;
+}
+.lib-subopt > :last-child {
+  flex: 1;
 }
