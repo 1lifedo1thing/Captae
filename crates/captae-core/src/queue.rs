@@ -1663,7 +1663,11 @@ impl Core {
         let n = g.items.len();
         let a = NewAsset {
             kind,
-            title: format!("{} · {}/{n}", job.title, k + 1),
+            // 实况图的视频（挂在那张图下面）：标题后面加「· 实况」，素材库里和那张图分得开（Devin 在 Windows 上实测时同名两条不好认）
+            title: match parent {
+                Some(_) => tr!("{title} · 实况", title = format!("{} · {}/{n}", job.title, k + 1)),
+                None => format!("{} · {}/{n}", job.title, k + 1),
+            },
             description: String::new(),
             source_url: job.url.clone(),
             page_url: g.page.clone(),

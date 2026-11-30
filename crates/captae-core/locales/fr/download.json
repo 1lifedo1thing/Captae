@@ -424,5 +424,6 @@
   "用你登录的腾讯元宝解析到了视频，下完在这台电脑上解开": "Vidéo obtenue via votre connexion Tencent Yuanbao. Elle est déchiffrée sur cet ordinateur après le téléchargement",
   "视频号的视频地址过期了，点「重试」会重新解析": "Le lien de la vidéo Channels a expiré. Cliquez sur Réessayer pour le relire",
   "这是视频号直播，下不了": "C’est un direct Channels, impossible de le télécharger",
-  "这条视频号是图文，现在只能下视频": "Cette publication Channels contient des images et du texte. Seules les vidéos sont téléchargeables pour l’instant"
+  "这条视频号是图文，现在只能下视频": "Cette publication Channels contient des images et du texte. Seules les vidéos sont téléchargeables pour l’instant",
+  "{title} · 实况": "{title} · Live Photo"
 }

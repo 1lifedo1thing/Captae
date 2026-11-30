@@ -256,7 +256,7 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   下好的按文件名认、不再下，接着放进上次的文件夹（失败的图集重试也重新读帖子）。一张都没下成才算失败。取消、移除没完成的图集：删掉这次下的、还没进素材库的文件，文件夹空了也删。
   AI 助手拿到的结果带 `gallery {images, downloaded, live_photos, failed, asset_ids}`；预设里下载之后的步骤对图集不做（记一句）。
   已知的、没管的：重试时按第几张对文件，帖子在两次之间改过（删了、换了顺序）时会对错；两个同名帖子几乎同时开始下，可能进同一个文件夹（`unique_path` 是开始时才查）。
-- **入库**：每张一条（标题「帖子标题 · 3/9」，来源、网页、作者都是这条帖子；网站名存原文「小红书」「抖音」，显示时翻译），实况的视频是那张图的子素材。每张按「新下载的自动放进分类」走一遍（帖子里的图一般十几张以内）。
+- **入库**：每张一条（标题「帖子标题 · 3/9」，来源、网页、作者都是这条帖子；网站名存原文「小红书」「抖音」，显示时翻译），实况的视频是那张图的子素材，标题再加「· 实况」（按当时的语言，2026-11-30 Devin 在 Windows 上实测时两条同名不好认；素材库照常平铺、详情写「原素材」）。每张按「新下载的自动放进分类」走一遍（帖子里的图一般十几张以内）。
 - **实况照片**（`live_photo.rs`）：JPEG 的 EXIF 里加 Apple MakerNote 17 号（MediaGroupUUID），视频原样换成 MOV、`moov` 里接一个 QuickTime 的 `meta`（`com.apple.quicktime.content.identifier`），写同一个编号。
   两个都先写 `.part` 再改名：先换 JPEG，最后放 MOV（MOV 在就算配好了，重试时按它认）。这个 `meta` 不能是 FullBox（ffmpeg `-movflags use_metadata_tags` 写的是 `udta` 里的 FullBox，AVFoundation 读不到，实测）；MOV 不加 faststart、moov 在最后，往后面接不挪 mdat。
   图不是 JPEG（PNG、WebP）时不配对，视频照原样存成 `.mp4`。做法参考 chengyi-card-layout 的 live-photo-engine.js（MIT），代码照格式自己写。
