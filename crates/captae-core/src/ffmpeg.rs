@@ -477,6 +477,41 @@ pub async fn has_filter(tools: &Toolbox, name: &str) -> bool {
     }
 }
 
+/// 字幕里有中日韩文字时烧字幕用的字体（issue #5）。不指定时 libass 用 Arial，中日韩的字要靠系统找补字字体：
+/// macOS 上 CoreText 先给出系统私有目录里的 PingFangUI.ttc，libass 打不开（Error opening font），
+/// 有的电脑接着找得到下载好的苹方，有的找不到，字就成了方框。所以直接指定一个系统自带、libass 打得开的字体。
+/// 有韩文 → 韩文字体，有假名 → 日文字体，只有汉字（含中文标点、全角符号）→ 中文字体（冬青黑体、微软雅黑是 GB18030，繁体字也有）
+pub fn cjk_font(text: &str) -> Option<&'static str> {
+    cjk_font_for(text, std::env::consts::OS)
+}
+
+fn cjk_font_for(text: &str, os: &str) -> Option<&'static str> {
+    let (mut han, mut kana, mut hangul) = (false, false, false);
+    for c in text.chars() {
+        match c as u32 {
+            0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7AF | 0xD7B0..=0xD7FF => hangul = true,
+            0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => kana = true,
+            0x3000..=0x303F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFF01..=0xFF65 | 0x20000..=0x3134F => han = true,
+            _ => {}
+        }
+    }
+    // (macOS, Windows, Linux)
+    let (mac, win, linux) = if hangul {
+        ("Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR")
+    } else if kana {
+        ("Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP")
+    } else if han {
+        ("Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC")
+    } else {
+        return None;
+    };
+    Some(match os {
+        "macos" => mac,
+        "windows" => win,
+        _ => linux,
+    })
+}
+
 /// 字幕烧录（硬字幕）。只接受带时间轴的字幕（SRT / VTT / ASS）。
 pub async fn burn_subtitles(tools: &Toolbox, video: &Path, subs: &Path, on: impl FnMut(f64)) -> Result<PathBuf> {
     let sext = subs.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -492,7 +527,13 @@ pub async fn burn_subtitles(tools: &Toolbox, video: &Path, subs: &Path, on: impl
     let tmp = std::env::temp_dir().join(format!("captae-burn-{}.{sext}", crate::util::now_ms()));
     tokio::fs::copy(subs, &tmp).await.context(tr!("读取字幕文件失败"))?;
     let esc = tmp.display().to_string().replace('\\', "/").replace(':', "\\:").replace('\'', "\\'");
-    let mid: Vec<String> = ["-vf", &format!("subtitles='{esc}'"), "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"].iter().map(|s| s.to_string()).collect();
+    // 有中日韩文字时直接指定字体（issue #5）。ASS 有自己的样式，不动
+    let font = if matches!(sext.as_str(), "srt" | "vtt") { cjk_font(&String::from_utf8_lossy(&tokio::fs::read(&tmp).await.unwrap_or_default())) } else { None };
+    let vf = match font {
+        Some(f) => format!("subtitles='{esc}':force_style='FontName={f}'"),
+        None => format!("subtitles='{esc}'"),
+    };
+    let mid: Vec<String> = ["-vf", &vf, "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"].iter().map(|s| s.to_string()).collect();
     let r = Job { tools, duration: info.duration, extra: vec![] }.run(&["-i".into(), video.display().to_string()], &mid, &out, on).await;
     let _ = tokio::fs::remove_file(&tmp).await;
     r?;
@@ -788,6 +829,23 @@ pub async fn to_wav16k(tools: &Toolbox, src: &Path, out: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cjk_font_by_script() {
+        // 只有拉丁字母：不指定，照旧
+        assert_eq!(cjk_font_for("Hello, YouTube!", "macos"), None);
+        assert_eq!(cjk_font_for("Ça va — très bien", "windows"), None);
+        // 中文（简体、繁体、中文标点）
+        assert_eq!(cjk_font_for("这是一段中文字幕 YouTube 测试", "macos"), Some("Hiragino Sans GB"));
+        assert_eq!(cjk_font_for("這是繁體中文", "windows"), Some("Microsoft YaHei"));
+        assert_eq!(cjk_font_for("“。”", "linux"), Some("Noto Sans CJK SC"));
+        // 日文：有假名就按日文（汉字混在里面也是）
+        assert_eq!(cjk_font_for("今日はいい天気ですね", "macos"), Some("Hiragino Sans"));
+        assert_eq!(cjk_font_for("カタカナ", "windows"), Some("Yu Gothic"));
+        // 韩文
+        assert_eq!(cjk_font_for("안녕하세요", "macos"), Some("Apple SD Gothic Neo"));
+        assert_eq!(cjk_font_for("한국어 字幕", "linux"), Some("Noto Sans CJK KR"));
+    }
+
     use super::*;
     fn smp(t: f64, scene: f64, luma: f64) -> Sample {
         Sample { t, scene, luma }
