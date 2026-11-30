@@ -3,6 +3,7 @@
  * 2. 通过 Native Messaging 和电脑上的 Captae 说话（app.captae.bridge），每分钟打一次招呼
  * 3. 给工具栏面板（popup/，React 构建产物）和网页里的按钮提供数据
  * 4. 下载、读取信息时带上浏览器里这个网站的登录状态（cookies 和 User-Agent），见「登录状态」一节
+ * 5. Captae 登录窗口里的「在浏览器里登录」：在浏览器里登录好，把这个网站的 cookies 交回 Captae，见「在浏览器里登录」一节
  * 服务进程随时可能被浏览器停掉，标签页数据放在 storage.session 里。
  *
  * 失败的回复：{ok:false, e:一句话, code, fail?, reason?, login?}
@@ -325,7 +326,8 @@ async function connState() {
   try {
     // 最多等 10 秒：Captae 开着但正忙时，宿主要问它几次（native_host.rs 的 connect_patient，最多约 7 秒）才回话。
     // 原来只等 4 秒，机器很忙时开着的 Captae 会被当成「没有打开」，跟着换版本（followApp）也要拖到下一分钟。Captae 真没开时宿主马上就回
-    const h = await native('hello', { version: VERSION, browser: browserName() }, 10000);
+    // caps：这个插件会做的事（login：在浏览器里登录），桌面端据此决定登录窗口里的按钮能不能用浏览器
+    const h = await native('hello', { version: VERSION, browser: browserName(), caps: ['login'] }, 10000);
     r = { conn: h.app ? 'ok' : 'off', clipboardApp: !!h.clipboard, hostVersion: h.version || '', appVersion: h.appVersion || '' };
     syncLang(h.lang).catch(() => {});
     followApp(h.appVersion || h.version || '').catch(() => {});
@@ -432,15 +434,8 @@ async function storeOf(tabId) {
 }
 
 const COOKIE_KEYS = ['name', 'value', 'domain', 'path', 'secure', 'httpOnly', 'hostOnly', 'expirationDate'];
-/** 给要发给 Captae 的消息 msg 加上 cookies 和 user_agent（下载放在 req 里，读取信息放在顶层），返回这次的情况：
- *  sent 带上了 / off 面板里关了这个网站 / none 这个网站没有 cookies（或不是网页）。
- *  cookies 只放进这条消息，函数结束就没有别的引用了。 */
-async function withLogin(msg, tabId, tab, mediaUrl) {
-  const site = siteOf(tab.url || '');
-  if (site && (await loginOff())[site]) return 'off';
-  const domains = [...new Set([site, hostOf(mediaUrl)].filter(Boolean))];
-  if (!domains.length) return 'none';
-  const storeId = await storeOf(tabId);
+/** 这几个域名（连子域名）的 cookies，去掉重复的，只留 keys 里的字段。storeId：标签页所在的 cookie 存储（没有就是默认的） */
+async function cookiesOf(domains, storeId, keys = COOKIE_KEYS) {
   const seen = new Set();
   const cookies = [];
   for (const domain of domains) {
@@ -451,10 +446,21 @@ async function withLogin(msg, tabId, tab, mediaUrl) {
       if (seen.has(k)) continue;
       seen.add(k);
       const o = {};
-      for (const f of COOKIE_KEYS) if (c[f] !== undefined) o[f] = c[f];
+      for (const f of keys) if (c[f] !== undefined) o[f] = c[f];
       cookies.push(o);
     }
   }
+  return cookies;
+}
+/** 给要发给 Captae 的消息 msg 加上 cookies 和 user_agent（下载放在 req 里，读取信息放在顶层），返回这次的情况：
+ *  sent 带上了 / off 面板里关了这个网站 / none 这个网站没有 cookies（或不是网页）。
+ *  cookies 只放进这条消息，函数结束就没有别的引用了。 */
+async function withLogin(msg, tabId, tab, mediaUrl) {
+  const site = siteOf(tab.url || '');
+  if (site && (await loginOff())[site]) return 'off';
+  const domains = [...new Set([site, hostOf(mediaUrl)].filter(Boolean))];
+  if (!domains.length) return 'none';
+  const cookies = await cookiesOf(domains, await storeOf(tabId));
   if (!cookies.length) return 'none';
   msg.cookies = cookies;
   msg.user_agent = navigator.userAgent;
@@ -462,6 +468,95 @@ async function withLogin(msg, tabId, tab, mediaUrl) {
 }
 /** 失败也带上这次有没有带登录状态：网页上的卡片据此说下一步（比如「面板里的开关关着」） */
 const withState = login => e => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { login }); };
+
+/* ---------------- 在浏览器里登录 ----------------
+ * Captae 登录窗口里的网页用不了通行密钥和浏览器里存的密码（macOS 只给浏览器开放），工具条上有「在浏览器里登录」：
+ * Captae 用这家浏览器打开 popup/login.html#<令牌>，那一页拿令牌来报到（login-begin，经宿主交给 Captae，回要打开的登录页、要交哪些域名），
+ * 这里记下「正在等登录」，那一页再跳到登录页。等待期间，登录页那个标签页（或者打开了这几个域名的标签页）换网址、载入完时，
+ * 外加服务进程醒着时每 2 秒，读这几个域名的 cookies，和上次交的不一样就交给 Captae（login-cookies）。
+ * Captae 看到登录好了回 done；令牌作废（这一次结束了、点了「回到这里登录」、Captae 关了）回 LOGIN_GONE：都不再等。30 分钟没登录好也不等了。
+ * cookies 只交给本机的 Captae、只交这几个域名的；「正在等登录」只记令牌和域名（storage.session，浏览器关了就没了），不记 cookies */
+const LOGIN_WAIT = 'loginWait';
+const LOGIN_MS = 30 * 60e3;
+/* 正在等的那一次 {token, domains, tabId, until}，null = 没在等 */
+let loginW = null;
+let loginTimer = null, loginSig = '', loginBusy = false, loginAgain = false;
+
+/* 服务进程醒来时接着等（浏览器随时可能停掉服务进程） */
+const loginReady = chrome.storage.session.get(LOGIN_WAIT).then(v => {
+  const w = v[LOGIN_WAIT];
+  if (w && w.until > Date.now()) { loginW = w; loginLoop(); }
+}).catch(() => {});
+
+/** 过渡页拿令牌来报到：问 Captae 这次登录哪个网站，记下来，马上交一次现有的 cookies（浏览器里本来就登录着时这一下就好了），回要跳去的登录页 */
+async function loginBegin(token, tabId) {
+  await loginReady;
+  const r = await native('login-begin', { token }, 15000);
+  loginW = { token, domains: Array.isArray(r.domains) ? r.domains.map(String) : [], tabId, until: Date.now() + LOGIN_MS };
+  loginSig = '';
+  await chrome.storage.session.set({ [LOGIN_WAIT]: loginW });
+  loginTick();
+  loginLoop();
+  return { url: r.url, name: r.name };
+}
+
+function loginLoop() {
+  if (!loginTimer) loginTimer = setInterval(loginTick, 2000);
+}
+
+async function loginStop() {
+  loginW = null;
+  loginSig = '';
+  if (loginTimer) { clearInterval(loginTimer); loginTimer = null; }
+  await chrome.storage.session.remove(LOGIN_WAIT).catch(() => {});
+}
+
+/** cookies 的指纹：和上次交的比一比，没变就不再交（只在内存里，不存） */
+async function cookieSig(list) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(list)));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** 读一次这几个域名的 cookies，变了就交给 Captae。同一时间只跑一个，跑的时候又有人叫就跑完再来一次 */
+async function loginTick() {
+  if (loginBusy) { loginAgain = true; return; }
+  loginBusy = true;
+  try {
+    const w = loginW;
+    if (!w) return;
+    if (w.until < Date.now()) { await loginStop(); return; }
+    // 带上 sameSite：Captae 照原样写进登录窗口的存储
+    const cookies = await cookiesOf(w.domains, await storeOf(w.tabId), [...COOKIE_KEYS, 'sameSite']);
+    const sig = await cookieSig(cookies);
+    if (sig === loginSig) return;
+    const r = await native('login-cookies', { token: w.token, cookies }, 20000);
+    if (loginW !== w) return;
+    loginSig = sig;
+    if (r && r.done) await loginStop();
+  } catch (e) {
+    // Captae 一时没回话（正忙、超时）：下一次再交；这一次已经结束、Captae 关了、宿主没装：不再等
+    if (['LOGIN_GONE', 'APP_NOT_RUNNING', 'HOST_MISSING'].includes(e && e.code)) await loginStop();
+  } finally {
+    loginBusy = false;
+    if (loginAgain) { loginAgain = false; loginTick(); }
+  }
+}
+
+function hostIn(url, domains) {
+  try {
+    const h = new URL(url).hostname;
+    return domains.some(d => h === d || h.endsWith('.' + d));
+  } catch { return false; }
+}
+
+/* 等登录期间：登录页那个标签页、或者打开了这几个域名的标签页换网址、载入完，马上看一次（登录好多半会跳一次页面） */
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (!info.url && info.status !== 'complete') return;
+  loginReady.then(() => {
+    const w = loginW;
+    if (w && (tabId === w.tabId || hostIn(tab.url || '', w.domains))) loginTick();
+  });
+});
 
 /* ---------------- 下载 / 发给 AI ---------------- */
 /* 清晰度选择 ch：
@@ -705,6 +800,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         return { ...c, stale: stale || '', version: VERSION, items: t.items, dl: t.dl, qual: t.qual, settings: s, login: await loginSetting(tabId), page: { title: tab.title || t.title, url: tab.url || t.url, favIconUrl: tab.favIconUrl || '' } };
       }
       case 'login': return setLogin(tabId, m.on !== false);
+      case 'login-begin': {
+        // 只认插件自己的过渡页（popup/login.html）发来的：网页里的内容脚本不能替用户发起
+        if (!String(sender.url || '').startsWith(chrome.runtime.getURL('popup/login.html'))) throw new Error('login-begin: not from the login page');
+        return loginBegin(String(m.token || ''), sender.tab ? sender.tab.id : null);
+      }
       case 'page': {
         // 内容脚本报上来的页面信息：封面、真实标题、主视频时长
         await withTab(tabId, t => {

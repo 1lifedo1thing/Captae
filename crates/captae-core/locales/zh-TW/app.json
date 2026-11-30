@@ -180,5 +180,6 @@
   "输入密码来安装 Captae 的更新": "輸入密碼來安裝 Captae 的更新",
   "--section 后面写要下的一段，比如 --section 1:23-4:56": "--section 後面寫要下載的一段，例如 --section 1:23-4:56",
   "--section 后面写「开始-结束」，比如 --section 1:23-4:56 或 --section 90-120；结束不写就下到最后": "--section 後面寫「開始-結束」，例如 --section 1:23-4:56 或 --section 90-120；結束不寫就下載到最後",
-  "--precise 要和 --section 一起用（只下一段时精确剪切）": "--precise 要和 --section 一起用（只下載一段時精確剪切）"
+  "--precise 要和 --section 一起用（只下一段时精确剪切）": "--precise 要和 --section 一起用（只下載一段時精確剪切）",
+  "写登录存储超时": "寫入登入資料逾時"
 }

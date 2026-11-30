@@ -195,5 +195,6 @@
   "输入密码来安装 Captae 的更新": "Enter your password to install the Captae update",
   "--section 后面写要下的一段，比如 --section 1:23-4:56": "After --section, give the part to download, such as --section 1:23-4:56",
   "--section 后面写「开始-结束」，比如 --section 1:23-4:56 或 --section 90-120；结束不写就下到最后": "After --section, write \"start-end\", such as --section 1:23-4:56 or --section 90-120. Leave out the end to go to the end",
-  "--precise 要和 --section 一起用（只下一段时精确剪切）": "--precise only works together with --section (a precise cut when downloading part of a video)"
+  "--precise 要和 --section 一起用（只下一段时精确剪切）": "--precise only works together with --section (a precise cut when downloading part of a video)",
+  "写登录存储超时": "Timed out saving sign-in data"
 }

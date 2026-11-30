@@ -2279,12 +2279,47 @@ svg { display: block; flex: none; }
     const c = (getComputedStyle(document.body).backgroundColor.match(/\d+/g) || []).map(Number);
     return c.length >= 3 && c[0] + c[1] + c[2] < 200 && c[3] !== 0;
   };
-  /** 长帖（超过 280 字）接口只给前一段：从网页上的帖子补全（只要纯文字） */
-  function fullText(art, p) {
-    const el = art && art.querySelector('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap');
-    const s = el ? el.innerText.trim() : '';
-    const have = p.segs.reduce((n, x) => n + x.s.length, 0);
-    return s.length > have ? s : '';
+  /** 网页上帖子的正文：2026 年改版后是 [dir=auto].whitespace-pre-wrap，旧版是 data-testid="tweetText"。第一块是这条帖子自己的（引用的帖子在后面） */
+  const postTextEl = art => art && art.querySelector('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap');
+  /** 正文上面 X 的翻译条（登录后 Grok 自动翻译）：显示译文时是「翻译自 英语 · 显示原文」，显示原文时只有「显示翻译」，右边都有一个「关于自动翻译」的小按钮。
+   *  不认文字（跟着 X 的界面语言变）：正文前面紧挨着的一块，里面没有链接、图片（帖子头有头像、名字的链接），有一个不是 X 按钮组件的按钮（切换），
+   *  还要有点开对话框的 X 按钮或者「翻译自 英语」那段字。没登录时只有一个「显示翻译」，点了弹登录框、不出译文，不算。
+   *  返回 {toggle, label}，label 是「翻译自 英语」（正在显示译文时才有）；没有翻译条时 null */
+  function transBar(art) {
+    const bar = postTextEl(art)?.previousElementSibling;
+    if (!bar || bar.querySelector('a, img')) return null;
+    const toggle = bar.querySelector('button:not([data-slot])');
+    if (!toggle) return null;
+    const lab = [...bar.querySelectorAll('span')].find(s => !s.closest('button') && s.innerText.trim());
+    if (!lab && !bar.querySelector('button[data-slot][aria-haspopup="dialog"]')) return null;
+    return { toggle, label: lab ? lab.innerText.trim() : '' };
+  }
+  /** 网页上这条帖子现在显示的正文：{text, trans, label}。trans：显示的是 X 的译文 */
+  function pageText(art) {
+    const el = postTextEl(art);
+    const bar = transBar(art);
+    return { text: el ? el.innerText.trim() : '', trans: !!(bar && bar.label), label: bar ? bar.label : '' };
+  }
+  /** 点一下翻译条上的切换，等正文换过来（没取过的译文 X 要现取，最多等 8 秒）。返回换过来以后的 pageText；没有翻译条、没换过来时 null。
+   *  帖子元素可能被 X 重新画过：每次按编号重新找 */
+  async function flipText(art, id) {
+    const find = () => (art && art.isConnected ? art : [...document.querySelectorAll('article')].find(a => postId(a) === id));
+    const a0 = find(), bar = transBar(a0);
+    if (!bar) return null;
+    const was = pageText(a0);
+    bar.toggle.click();
+    for (let i = 0; i < 160; i++) {
+      await new Promise(r => setTimeout(r, 50));
+      const now = pageText(find());
+      if (now.trans !== was.trans && now.text && now.text !== was.text) return now;
+    }
+    return null;
+  }
+  /** 读另一种（显示译文时读原文，反之亦然），读完切回去，网页上还是原来的样子 */
+  async function otherText(art, id) {
+    const got = await flipText(art, id);
+    if (got) await flipText(art, id);
+    return got;
   }
 
   /** 一条帖子做成图片：右下角一张卡片，预览、换浅色深色、复制、下载 PNG（3 倍，约 2000 像素宽） */
@@ -2310,14 +2345,25 @@ svg { display: block; flex: none; }
       return problem(e, () => xImage(target));
     }
     const { post, imgs } = data;
-    if (post.truncated) { const full = fullText(art, post); if (full) post.segs = [{ s: full, link: false }]; }
+    // 正文：网页上显示着 X 的译文（Grok 自动翻译）时译文从网页上读，原文用接口的；显示着原文时译文等选了「译文」「双语」再去读。
+    // 长帖（超过 280 字）接口只给前一段：从网页上的原文补全（只要纯文字），网页上显示的是译文时先切到原文读完再切回来
+    const have = post.segs.reduce((n, x) => n + x.s.length, 0);
+    const fill = t => { if (post.truncated && t.length > have) post.segs = [{ s: t, link: false }]; };
+    const setTrans = got => { post.trans = { segs: xc.textSegs(got.text, post.segs), label: got.label }; };
+    const shown = art ? pageText(art) : { text: '', trans: false };
+    let text = 'orig', canTrans = !!(art && transBar(art));
+    if (shown.trans && shown.text) {
+      if (post.truncated) { const o = await otherText(art, id); if (o && !o.trans) fill(o.text); }
+      setTrans(shown);
+      text = 'trans';
+    } else if (shown.text) fill(shown.text);
     let theme = pageDark() ? 'dark' : 'light', png = null, seq = 0, url = '';
     const prev = h('div', { class: 'cx-shot-prev' });
     const render = async () => {
       const my = ++seq;
       const holder = h('div', { class: 'cx-measure' });
       // cardHTML 里网页来的文字都转义过，图片是后台取回的 data URL；放在我们自己的封闭 Shadow DOM 里，网页碰不到
-      holder.innerHTML = xc.cardHTML(post, imgs, { theme, lang: lang() });
+      holder.innerHTML = xc.cardHTML(post, imgs, { theme, lang: lang(), text });
       root.append(holder);
       try {
         await Promise.all([...holder.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
@@ -2349,6 +2395,29 @@ svg { display: block; flex: none; }
     for (const [k, label] of [['light', tr('浅色')], ['dark', tr('深色')]]) {
       seg.append(h('button', { attrs: { type: 'button', role: 'radio', 'aria-checked': String(theme === k) }, data: { k }, on: { click: () => pick(k) } }, label));
     }
+    // 原文 / 译文 / 双语：帖子在 X 上有翻译时才有这一行。网页上显示着原文、还没读过译文时，选了「译文」「双语」才去读（在网页上切到译文读完再切回来）
+    let opts = null;
+    if (canTrans) {
+      const tseg = h('div', { class: 'cx-seg', attrs: { role: 'radiogroup', 'aria-label': tr('帖子文字') } });
+      const mark = () => { for (const b of tseg.children) b.setAttribute('aria-checked', String(b.dataset.k === text)); };
+      const pickText = async k => {
+        if (text === k || tseg.dataset.busy) return;
+        if (k !== 'orig' && !post.trans) {
+          tseg.dataset.busy = '1';
+          const got = await otherText(art, id).catch(() => null);
+          delete tseg.dataset.busy;
+          if (!got || !got.trans) return noteCard(tr('没读到 X 的译文'), tr('在 X 的这条帖子上点「显示翻译」，等译文出来再试。'), { tone: 'warn', ico: 'alert', ms: 5000 });
+          setTrans(got);
+        }
+        text = k;
+        mark();
+        render().catch(() => {});
+      };
+      for (const [k, label] of [['orig', tr('原文')], ['trans', tr('译文')], ['both', tr('双语')]]) {
+        tseg.append(h('button', { attrs: { type: 'button', role: 'radio', 'aria-checked': String(text === k) }, data: { k }, on: { click: () => pickText(k) } }, label));
+      }
+      opts = h('div', { class: 'cx-shot-opts' }, tseg);
+    }
     const cp = btn(tr('复制图片'), async () => {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': png.blob })]);
@@ -2362,6 +2431,7 @@ svg { display: block; flex: none; }
     el.replaceChildren(
       topBar(tr('帖子图片'), { mark: icon('image', 18), onX: () => { if (url) URL.revokeObjectURL(url); dockOut(el); } }).el,
       prev,
+      ...(opts ? [opts] : []),
       h('div', { class: 'cx-foot' }, seg, cp, dl));
     focusIfKey(dl);
   }

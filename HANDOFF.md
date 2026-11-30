@@ -182,6 +182,23 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
 - **没做**：插件面板里填时间；手机端导入从电脑传来的片段时不带 `clip` 标记；演示数据的译文表（`mock-i18n.json`，维护者本机用 Gemini 生成）没重新生成，演示版换成别的语言时「只下 …」那几个字还是中文。
 - **要在真机上看的**：真窗口里的弹层、真 YouTube 链接只下一段（本机测的是本地测试网页）。
 
+## 登录窗口：通行密钥、密码填充 → 在浏览器里登录（2026-11-29）
+
+用户：「登录页面不支持通行密钥，还有密码填充也有问题」，密码填充是「点密码框什么都不弹」；用户选了「在浏览器里登录」。
+原因（DESIGN 5.1 最后一条）：macOS 只给浏览器开放通行密钥和「密码」App 的自动填充，Captae 的内嵌网页修不好。
+做法（DESIGN 5.2）：登录窗口工具条加「在浏览器里登录」，Captae 用装了插件的浏览器打开插件的过渡页 `popup/login.html#<令牌>`，
+在浏览器里登录好，插件把这个网站的 cookies 交回来写进登录存储（有登录规则的网站自动结束、把主窗口拿到前面；其他网站点「完成」时写）。
+改了核心库（`login::Handoff`、本机接口 `/v1/login/*`、宿主 `login-begin` / `login-cookies`、`hello` 的 `caps`）、桌面端（`login.rs`，Windows、Linux 写 cookie 的函数改成正式的）、
+工具条（三种样子）、插件后台和新的过渡页，8 种语言的词条、README 中英、DESIGN 5.1 / 5.2 / 11。计划在 `work/login-browser/PLAN.md`。
+- **测试**：核心库单元测试 290 过、桌面端 16 过；Windows 交叉检查通过；Docker 的 Ubuntu 22.04 里桌面端编译没有警告、测试 18 过，核心库相关的 48 过；
+  `tsc`、演示构建（`&bar=browser|browser-other|noext`，中英德法、最窄窗口，截图 `work/login-browser/shots/`、`overview.png`）、`build:popup`、插件 `node --check` 和 `test-extension.mjs`、`i18n.py check --strict`、`quotes` 都过。
+  真窗口：开发版（标识 `app.captae.dev.lb`，不显示窗口、`CAPTAE_TEST_NO_BROWSER`）+ Chrome for Testing（`work/login-browser/t_handoff.py`，12 项全过）：
+  插件没来打招呼、哔哩哔哩（浏览器里没登录不动存储 → 种上假 SESSDATA 写进存储并结束、本来就登录着一报到就好）、本机测试网站（点「完成」写进去）、令牌不对、回到这里登录、10 秒没报到、日志里搜不到 cookie 的值；
+  `t_cmdline.py`：浏览器开着时命令行和 `open -a` 交来的过渡页地址都能打开。
+- **没测到**：真账号（Google 用通行密钥、B 站用密码管理器）在浏览器里登录一次再下载要登录的视频，要维护者自己试；真的从 Captae 里用 `open -a` 拉起用户自己的 Chrome（测试里换成了测试浏览器）；Windows、Linux 真机。
+- **已知**：Captae 刚打开、插件还没打招呼（最多 1 分钟）时按钮会先说插件没连上；Google 账号的会话 cookie 在 Chrome 里绑设备（DBSC）时，拿到 Captae 里可能用不久。
+  窗口里本身还是用不了通行密钥和存好的密码（系统限制），网站先推通行密钥时要自己点「用其他方式登录」或者改走浏览器。
+
 ## 目录
 
 ```

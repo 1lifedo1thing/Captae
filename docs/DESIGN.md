@@ -54,7 +54,8 @@ AI 助手   ──MCP stdio────────> captae mcp --stdio ──HT
 
 Native Messaging 宿主名是 `app.captae.bridge`，消息是 4 字节长度加 JSON，收发逻辑在 `captae-core/src/native_host.rs`。插件发的消息类型：
 `hello`、`sniffed`、`download`、`share`、`open`（可带目的地：某条素材、某个任务、粘贴框）、`jobs`、`task`、`job`（暂停 / 继续 / 取消）、`check`（这个链接下载过没有）、
-`probe`（标题、时长、封面、各清晰度大小）、`task-cancel`（取消「发给 AI」）、`recopy`（再复制一次，含关键帧）。宿主每条消息单独处理，「发给 AI」这种要跑一会儿的请求不会挡住进度查询。
+`probe`（标题、时长、封面、各清晰度大小）、`task-cancel`（取消「发给 AI」）、`recopy`（再复制一次，含关键帧）、
+`login-begin` / `login-cookies`（在浏览器里登录，见 5.2；只转给开着的 Captae，不拉起它）。`hello` 带 `caps`（插件会做的事，现在只有 `login`）。宿主每条消息单独处理，「发给 AI」这种要跑一会儿的请求不会挡住进度查询。
 失败的回复除了一句话的 `error`，还带错误码 `code` 和完整的 `fail`（见 4.2）。
 一帧完整读出来、只是用不了（JSON 解析不了、超过 8 MB）时宿主回一条错误（`code` 是 `BAD_MESSAGE` / `MESSAGE_TOO_LARGE`，编号从原文里认，认不准就是 null）、接着读下一条，
 不退出（原来整个宿主进程跟着退出，插件那边正在进行的事全断）；JSON 里孤立的代理项转义（`\ud83d` 后面没有低位）先换成 U+FFFD 再读。读帧本身出错、管道断了照旧退出（`read_frames`）。
@@ -246,11 +247,11 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
 - 任务报 `need_login` / `need_verify` 时任务行上有「登录 X」「在网页里确认」；设置里有「已登录的网站」（YouTube、哔哩哔哩、X、Instagram、抖音、TikTok 默认列出，可以登录、退出、清除，
   也能「登录其他网站」）；AI 助手页调用记录里要登录的失败也有「登录 X」。
 - 单独的系统窗口（默认 1080×800，最小 560×520，系统标题栏「登录 YouTube」），同一时间只开一个，再要求登录别的网站时换内容。窗口里两块 webview：
-  - `login-bar`：Captae 自己的界面（`index.html#/login-bar`，铺满窗口），上面一条工具条（锁 + 网站那块**当前的主机名** + 一句话 + 取消 / 完成），下面一行说明。
+  - `login-bar`：Captae 自己的界面（`index.html#/login-bar`，铺满窗口），上面一条工具条（锁 + 网站那块**当前的主机名** + 一句话 + 在浏览器里登录 + 取消 / 完成），下面一行说明。
     让用户看得到自己在哪个网站输密码；没加密的网页换成提醒色和「别在这里输密码」。状态由 Rust 用 `eval` 推过去，不需要事件权限。
   - `login-site`：网站自己的登录页，盖在中间。单独的数据存储（`data_store_identifier`，macOS 14 起生效，更低的系统用默认存储），Safari 的 User-Agent；
     只许跳 http / https，新窗口在同一个窗口里打开。
-- **命令白名单（默认拒绝）**：所有 Tauri 命令外面包一层：主窗口全部能调；工具条只能调 `login_bar_state`、`login_done`、`login_cancel`、`js_log`；其余一律拒绝。
+- **命令白名单（默认拒绝）**：所有 Tauri 命令外面包一层：主窗口全部能调；工具条只能调 `login_bar_state`、`login_done`、`login_cancel`、`login_browser`、`login_show_extension`、`js_log`；其余一律拒绝。
   网站那块的来源是远程网址，又没有任何 capability，Tauri 本身也会拒绝它调用命令（实测 `invoke('boot')` 被拒）。
 - **拦截规则**：网站那块挂一条 WebKit 内容拦截规则（WKContentRuleList），`asset:`、`ipc:`、`tauri:`、`file:` 和 `asset.localhost` 一类地址一律不许加载（挂不上就不打开网站），
   网站不能用 `<img src="asset://…">` 试探本机文件在不在。网站那块先用一个不存在的地址 `https://captae-login.invalid/` 创建、马上再跳到登录页，asset 协议的跨域头永远对不上真实网站。
@@ -265,6 +266,36 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   启动时删 10 分钟以前的残留。报错原文里的 cookie 值抹成 `***`。值里有制表符、换行的 cookie 跳过（yt-dlp 会把格式不对的整行打进报错）。
   登录窗口那条路给 yt-dlp 加 `--impersonate safari:macos`（这个 yt-dlp 支持时），插件那条路是 Chrome 一家的浏览器就只加 `--impersonate chrome:macos`、不另加 `--user-agent`（两个一起加 B 站会回空的格式列表）。
 - Google 登录页在内嵌窗口里能打开、能输账号（用不存在的地址试过）；真账号在密码那一步会不会被拦，要等真人登录一次才知道。
+- **通行密钥和存好的密码在窗口里用不了**（2026-11-29 查明）：macOS 只给拿到浏览器授权（`com.apple.developer.web-browser.public-key-credential`）的浏览器开放 WebAuthn，
+  普通 App 里的 WKWebView 实测 `isUserVerifyingPlatformAuthenticatorAvailable()` 和条件式界面都是 false，`getClientCapabilities()` 却全说支持，网站据此先推通行密钥、然后失败；
+  「密码」App / 钥匙串的自动填充是 Safari 自己的，不在 WebKit 公开接口里，点密码框什么都不弹，靠浏览器插件的密码管理器也进不来。所以改在浏览器里登录（下一条）。
+
+### 5.2 在浏览器里登录
+
+工具条上的「在浏览器里登录」（只在「登录」时有；「验证」没有：验证结果和 User-Agent、TLS 指纹绑在一起，浏览器里的拿回来用不了）：
+在装了 Captae 插件的浏览器里登录，通行密钥、浏览器里存的密码都能用，插件把这个网站登录好的 cookies 交回 Captae。
+
+1. 桌面端（`login.rs` 的 `login_browser`）生成一次性令牌，用最近连上来、报过会做这件事的插件所在的浏览器（插件 `hello` 带 `caps: ['login']`，宿主认出来的浏览器优先，
+   见 `tasks.rs` 的 `ExtStatus::can_login`）打开插件的过渡页 `chrome-extension://<插件 ID>/popup/login.html#<令牌>`，怎么打开和「打开扩展程序页面」一样（`open_browser.rs`：
+   macOS `open -a`，Windows、Linux 把地址交给浏览器程序；浏览器开着时转给开着的那个，实测两种都能打开插件自己的页面）。
+   工具条换成「在 Chrome 里登录好会自动带回来」和「回到这里登录」（没有登录规则的网站：「登录好以后，回到这里点『完成』」）。
+2. 过渡页（`apps/desktop/src/extension-popup/login/`，和工具栏面板同一套构建）拿令牌问插件后台 `login-begin` → 宿主 → 本机接口 `/v1/login/begin`，
+   桌面端回要打开的登录页（和窗口里同一个）和要交哪些域名（这个网站的域名 + 退出时也清的，YouTube 连 google.com，`login::handoff_domains`）。
+   插件后台记下「正在等登录」（`storage.session`，只有令牌和域名，30 分钟过期），过渡页跳到登录页。
+3. 等待期间，登录页那个标签页（或者打开了这几个域名的标签页）换网址、载入完时，外加服务进程醒着时每 2 秒，插件读这几个域名的 cookies（带 `sameSite`），
+   和上次交的不一样（只比指纹）就交给 Captae（`login-cookies` → `/v1/login/cookies`）。不监听 `cookies.onChanged`：它会让服务进程在用户浏览任何网站时都被叫醒。
+4. 桌面端（`DesktopHandoff`）只认最新的令牌，只留这几个域名的、能写进存储的 cookie：
+   - **有登录规则的网站**：浏览器这份里已经有登录 cookie 才动存储——先删掉存储里这个网站原来的（免得两个账号的 cookie 混在一起），再写进浏览器的，
+     结束这一次（记下、重试等着的任务、关窗），把主窗口拿到前面，回插件 `done`。浏览器里还没登录时不动存储（不然会冲掉窗口里已有的登录）。浏览器里本来就登录着时，过渡页一报到就好了。
+   - **没有登录规则的网站**：看不出登没登录，最新一份先记在内存里，用户回来点「完成」时合并写进存储（不删原来的），记成「登录过」。
+5. 令牌作废（这一次结束了、点了「回到这里登录」、换了网站、Captae 重新打开过）时插件收到 `LOGIN_GONE`，不再等；过渡页说「这次登录已经结束」。
+   从没见过能用的插件、浏览器打不开、打开 10 秒插件还没来报到：工具条换成「浏览器里的 Captae 插件没有连上」，说明里的「浏览器插件」点了跳到主窗口的插件页。
+6. 写存储：macOS 用 `WKHTTPCookieStore.setCookie`（NSHTTPCookie，HttpOnly 用键名 `HttpOnly`、SameSite 照原样），Windows 用 WebView2 的 `AddOrUpdateCookie`，Linux 用 WebKitGTK 的 `add_cookie`。
+   cookie 的值只在内存里经过（插件 → 宿主 → 桌面端 → 存储），不写日志、不进插件的存储。
+
+已知：Captae 刚打开、插件还没来打招呼（每分钟一次）时，按钮会先说插件没连上；Google 在 Chrome 里给账号的会话 cookie 绑设备（DBSC）时，拿到 Captae 里可能用不久（和插件带登录状态下载是同一个风险）。
+实测（2026-11-29，`work/login-browser/t_handoff.py`、`t_cmdline.py`）：开发版 + Chrome for Testing，插件没来打招呼、哔哩哔哩（没登录不动存储 → 种上 SESSDATA 写进存储并结束、本来就登录着马上好）、
+本机测试网站（点「完成」写进存储）、令牌不对、回到这里登录、10 秒没报到、命令行和 `open -a` 交来的过渡页地址，日志里搜不到 cookie 的值。
 
 ## 6. 素材库、字幕、发给 AI
 
@@ -396,6 +427,7 @@ AI 助手页据此显示「已连接 · Claude Desktop · 2 分钟前用过」�
   桌面端下载页把 `subs` 任务列在各页签最上面（`pages/downloads/SubsRow.tsx`：正在下 / 已完成 · 文件名 · 在访达中显示 / 没下成的原因；不能选中，没有详情；只记这次打开期间的）。
 - 网页里复制了视频链接：网页上什么都不弹（原来右下角会弹卡片问要不要下载，打扰人），后台判断是视频链接后经宿主（`copied`）记下什么链接、什么时候，
   1 分钟内打开 Captae 时由 Captae 来问（见 9.1）。
+- 在浏览器里登录的过渡页（插件页 `popup/login.html#<令牌>`，源码 `apps/desktop/src/extension-popup/login/`，和工具栏面板一起构建）：见 5.2。
 - 工具栏面板（源码 `apps/desktop/src/extension-popup/`，`npm run build:popup` 构建到 `extension/popup/`）：这一页找到的东西、每一条的进度、「下载过了」、全部下载，
   两个开关（在网页上显示下载按钮：管浮动按钮组和放进网站操作栏的按钮两种；带上这个网站的登录状态）。
 - Captae 没打开或没装时，图标变灰加橙点，面板和卡片说清楚，并提供「打开 Captae」。插件 ID 由 manifest 里的 `key` 固定为 `docjnhebpmdchlahmhkjladmehlcfkcp`，和宿主清单里的一致。
@@ -404,6 +436,15 @@ AI 助手页据此显示「已连接 · Claude Desktop · 2 分钟前用过」�
   数据取自 X 给网页嵌入帖子用的公开接口 `cdn.syndication.twimg.com/tweet-result`（不用登录，后台取，头像和配图也由后台取成 data URL）——X 网页 2026 年改版后没有稳定的标记可抓。
   卡片是一段内联样式的 HTML（样式都挂在 `.xc-root` 下，不会套到部件自己的元素上），放进 SVG `<foreignObject>` 按 3 倍画到 canvas，600 宽的卡片出约 2000 像素宽的 PNG。
   右下角卡片里预览、换浅色深色（默认跟网页）、复制图片、下载。超过 280 字的长帖接口只给前一段，从网页上的帖子补全（只要纯文字）。
+  - 译文（2026-11-30 加）：登录 X 以后 X 用 Grok 自动翻译帖子（翻成 X 的界面语言），正文上面一条「翻译自 英语 · 显示原文」（显示原文时只剩「显示翻译」），右边一个「关于自动翻译」。
+    没登录时只有一个「显示翻译」，点了弹登录框，这种不算有翻译、不出下面的选项，也不替用户去点。
+    这条帖子有翻译条时，卡片里多一行「原文 / 译文 / 双语」：译文只写译文，上面一行小字照抄 X 的「翻译自 英语」；双语是原文在上，下面隔一条线写译文（18px，比原文小一号）。
+    默认跟网页上显示的一样。译文从网页上读（接口里没有），只要纯文字，原文里蓝色的 @某人、#话题、链接在译文里原样出现的照样标蓝。
+    网页上显示着原文时，选了「译文」「双语」才去读：替用户点一下「显示翻译」，等正文换过来（X 现取译文，最多等 8 秒）读完，再点回去；没读到时提示在 X 上点「显示翻译」再试。
+    显示着译文的长帖，原文同样切到原文读完再切回来补全（原来直接拿网页上的字补，网页上是译文时会把原文换成译文）。
+    认翻译条不看文字（随 X 的界面语言变）：正文 `[dir=auto].whitespace-pre-wrap` 前面紧挨着的一块，没有链接、图片，有一个不是 X 按钮组件（没有 `data-slot`）的按钮（切换），
+    还要有点开对话框的 X 按钮（「关于自动翻译」）或者按钮外面的一段字（「翻译自 英语」，显示译文时才有）。只认这条帖子自己的正文，引用的帖子照旧写原文。
+    实测脚本 `work/xtrans/t_xtrans.py`（Chrome for Testing 加载仓库里的插件，没登录 X）；登录后的两个方向（显示译文时读原文、显示原文时读译文，读完切回去）在 Aside 里登录的 X 上验过。
 - 文章存成 Markdown（`lib/article.js`、`lib/zip.js`）：公众号文章（`#js_content`）和 X 长文章（`.x-article-body`；单独的 `/article/` 页从封面图起整栏都算，文章嵌在帖子里的 `/status/` 页整条帖子都算、这条帖子不出「做成图片」，网页上没有时间时日期从帖子编号算）停在上面出「存成 Markdown」，别的网页从右键菜单存
   （取 `<article>`、`<main>` 里段落文字最多的一块）。读排好版的 DOM 转 Markdown（标题、加粗斜体、链接、列表、引用、代码块、表格、图片说明；藏起来的不要），文件头写 YAML（标题、作者、日期、来源）。
   有图片时后台把图片取下来（不带 cookie 和来源，微信的图片带了别的网站的来源会被换掉），和 Markdown 一起打成不压缩的 zip（`images/01.jpg`…）；没有图片就是一个 .md。
@@ -577,6 +618,8 @@ assets/               字体（Geist）、上手引导的剧照、站点图标
   - `CAPTAE_TEST_NO_SHOW`：插件、命令行要求打开窗口时（「在 Captae 里查看」「打开 Captae」、打开某条素材）只让页面跳过去，不把窗口拿到前面；
     登录窗口照常建好、照常打开网页，只是不显示（测关窗以后网页停没停：打开一个本机测试页，不静音地播一段全是零的音频、每秒向本机服务器报到，关窗后数还报到几次）。
   - `CAPTAE_TEST_NO_CLIPBOARD`：不写系统剪贴板（「发给 AI」、复制文字改成记一行日志）。实测「发给 AI」一律先打开它。
+  - `CAPTAE_TEST_NO_BROWSER`：「在浏览器里登录」（5.2）不真的去打开浏览器；过渡页的地址（带令牌）记在 `login-test` 那一类日志里（`handoff-url …`，只有调试版记），
+    实测脚本拿它在测试浏览器里开，免得系统拉起别的浏览器。
   - `CAPTAE_TEST_CLIPBOARD=<文件>`：用这个文件代替系统剪贴板（剪贴板提示、「粘贴」读它；改一次文件算复制一次），实测剪贴板提示不碰用户的剪贴板。
     `CAPTAE_TEST_CLIP_SECS=<秒>`：把剪贴板提示的「1 分钟内」改短。`<数据目录>/clip-test.json` 写 `{"focus": true}` / `{"focus": false}`：当作主窗口拿到 / 失去焦点（藏着的测试版拿不到真焦点）。
   - `<数据目录>/eval.js`：写进去的 JS 会在主窗口里执行一次（自动化走查界面用；结果用 `invoke('js_log', …)` 写进日志再读）。

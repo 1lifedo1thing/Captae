@@ -296,6 +296,9 @@ export type LoginBarState = {
   auto: boolean;
   /** 和主界面一样的语言 */
   lang?: string;
+  /** 在浏览器里登录（通行密钥、浏览器里存的密码在这个窗口里用不了）。只在登录时有，验证时是 null。
+   *  ready 平时；waiting 已经在浏览器里打开了登录页，等插件把登录状态交回来（name 是浏览器的名字）；noext 浏览器里的 Captae 插件没连上 */
+  browser?: { state: "ready" | "noext" } | { state: "waiting"; name: string } | null;
 };
 
 /** yt-dlp 用的 JS 运行时（tools.rs 的 JsRuntime） */

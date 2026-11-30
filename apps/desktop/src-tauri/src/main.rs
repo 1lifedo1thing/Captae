@@ -576,6 +576,8 @@ fn main() {
             app.manage(login::Login::default());
             login::prepare(app.handle());
             core.set_login_store(std::sync::Arc::new(login::DesktopStore(app.handle().clone())));
+            // 在浏览器里登录：插件经宿主、本机接口把浏览器里登录好的 cookies 交回来（login.rs 的 DesktopHandoff）
+            captae_core::login::set_handoff(std::sync::Arc::new(login::DesktopHandoff(app.handle().clone())));
             // 看不见的网页（抖音这种下载引擎读不了、网页自己拿得到的网站，见 page_reader.rs）
             captae_core::webpage::set_reader(std::sync::Arc::new(page_reader::Reader::new(app.handle().clone())));
             // 再跑一次「用 AI 复刻」时已有的工程移进废纸篓（核心库没有 trash，见 web.rs 的 set_trasher）
@@ -880,7 +882,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             ext_cmds::extension_status, ext_cmds::extension_register, ext_cmds::extension_test,
             engine_status, engine_update, proxy_status, choose_entries,
             login::login_open, login::login_close, login::login_sites, login::login_logout,
-            login::login_bar_state, login::login_done, login::login_cancel,
+            login::login_bar_state, login::login_done, login::login_cancel, login::login_browser, login::login_show_extension,
             task_cmds::task_cancel,
             remote_cmds::remote_status, remote_cmds::remote_enable, remote_cmds::remote_pairing, remote_cmds::remote_revoke,
             app_update::app_update_status, app_update::app_update_check, app_update::app_update_download, app_update::app_update_restart

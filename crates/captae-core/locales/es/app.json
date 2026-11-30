@@ -195,5 +195,6 @@
   "输入密码来安装 Captae 的更新": "Introduce tu contraseña para instalar la actualización de Captae",
   "--section 后面写要下的一段，比如 --section 1:23-4:56": "Después de --section, indica la parte que quieres descargar, como --section 1:23-4:56",
   "--section 后面写「开始-结束」，比如 --section 1:23-4:56 或 --section 90-120；结束不写就下到最后": "Después de --section, escribe \"inicio-fin\", como --section 1:23-4:56 o --section 90-120; sin fin, se descarga hasta el final",
-  "--precise 要和 --section 一起用（只下一段时精确剪切）": "--precise solo funciona junto con --section (corte preciso al descargar una parte)"
+  "--precise 要和 --section 一起用（只下一段时精确剪切）": "--precise solo funciona junto con --section (corte preciso al descargar una parte)",
+  "写登录存储超时": "Se agotó el tiempo al guardar los datos de sesión"
 }
