@@ -485,7 +485,8 @@ pub fn cjk_font(text: &str) -> Option<&'static str> {
     cjk_font_for(text, std::env::consts::OS)
 }
 
-fn cjk_font_for(text: &str, os: &str) -> Option<&'static str> {
+/// 字幕里的中日韩文字是哪一种：fontconfig 的语言代码 zh-cn / ja / ko（有韩文按韩文，有假名按日文，只有汉字按中文）
+fn cjk_lang(text: &str) -> Option<&'static str> {
     let (mut han, mut kana, mut hangul) = (false, false, false);
     for c in text.chars() {
         match c as u32 {
@@ -495,21 +496,41 @@ fn cjk_font_for(text: &str, os: &str) -> Option<&'static str> {
             _ => {}
         }
     }
-    // (macOS, Windows, Linux)
-    let (mac, win, linux) = if hangul {
-        ("Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR")
+    if hangul {
+        Some("ko")
     } else if kana {
-        ("Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP")
+        Some("ja")
     } else if han {
-        ("Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC")
+        Some("zh-cn")
     } else {
-        return None;
+        None
+    }
+}
+
+fn cjk_font_for(text: &str, os: &str) -> Option<&'static str> {
+    // (macOS, Windows, Linux)
+    let (mac, win, linux) = match cjk_lang(text)? {
+        "ko" => ("Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR"),
+        "ja" => ("Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP"),
+        _ => ("Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC"),
     };
     Some(match os {
         "macos" => mac,
         "windows" => win,
         _ => linux,
     })
+}
+
+/// Linux：系统里有没有这种文字（fontconfig 语言代码）的字体。没装中日韩字体时烧出来一定是方框（指定字体也一样，fontconfig 退回 DejaVu；
+/// 2026-11-30 Devin 的 Ubuntu 22.04 实测），所以先问一下 `fc-list :lang=…`。fc-list 不在、跑不起来时当成有（不拦）
+#[cfg(target_os = "linux")]
+async fn has_font_for(lang: &str) -> bool {
+    let mut c = tokio::process::Command::new("fc-list");
+    c.arg(format!(":lang={lang}")).arg("family").kill_on_drop(true);
+    match crate::tools::run_full(c, std::time::Duration::from_secs(15)).await {
+        Ok(r) if r.ok => !String::from_utf8_lossy(&r.stdout).trim().is_empty(),
+        _ => true,
+    }
 }
 
 /// 字幕烧录（硬字幕）。只接受带时间轴的字幕（SRT / VTT / ASS）。
@@ -528,7 +549,16 @@ pub async fn burn_subtitles(tools: &Toolbox, video: &Path, subs: &Path, on: impl
     tokio::fs::copy(subs, &tmp).await.context(tr!("读取字幕文件失败"))?;
     let esc = tmp.display().to_string().replace('\\', "/").replace(':', "\\:").replace('\'', "\\'");
     // 有中日韩文字时直接指定字体（issue #5）。ASS 有自己的样式，不动
-    let font = if matches!(sext.as_str(), "srt" | "vtt") { cjk_font(&String::from_utf8_lossy(&tokio::fs::read(&tmp).await.unwrap_or_default())) } else { None };
+    let text = if matches!(sext.as_str(), "srt" | "vtt") { String::from_utf8_lossy(&tokio::fs::read(&tmp).await.unwrap_or_default()).to_string() } else { String::new() };
+    let font = cjk_font(&text);
+    // Linux 上没装这种文字的字体：烧出来是满屏方框，先说清楚，不烧
+    #[cfg(target_os = "linux")]
+    if let Some(lang) = cjk_lang(&text) {
+        if !has_font_for(lang).await {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            bail!(tr!("这台电脑上没有中日韩文字的字体，烧进画面会是方框。先装上 Noto CJK 字体（Ubuntu、Debian：sudo apt install fonts-noto-cjk），再试"));
+        }
+    }
     let vf = match font {
         Some(f) => format!("subtitles='{esc}':force_style='FontName={f}'"),
         None => format!("subtitles='{esc}'"),
@@ -829,6 +859,37 @@ pub async fn to_wav16k(tools: &Toolbox, src: &Path, out: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Linux：有中文字体就烧得出来；没有就先说清楚（不烧出满屏方框）。Docker 的 Ubuntu 22.04 里装 fonts-noto-cjk 前后各跑一次
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn burn_cjk_needs_a_font_on_linux() {
+        let tools = Toolbox::default();
+        if !has_filter(&tools, "subtitles").await {
+            return eprintln!("skip: ffmpeg 不带 libass");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("v.mp4");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=1:size=320x180", "-pix_fmt", "yuv420p"])
+            .arg(&video)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            return eprintln!("skip: 做不出测试视频");
+        }
+        let srt = dir.path().join("zh.srt");
+        std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:01,000\n这是中文字幕\n\n").unwrap();
+        let r = burn_subtitles(&tools, &video, &srt, |_| {}).await;
+        if has_font_for("zh-cn").await {
+            assert!(r.is_ok(), "{r:?}");
+            eprintln!("有中文字体：烧好了");
+        } else {
+            assert!(r.as_ref().unwrap_err().to_string().contains("fonts-noto-cjk"), "{r:?}");
+            eprintln!("没有中文字体：先说清楚了");
+        }
+    }
+
     #[test]
     fn cjk_font_by_script() {
         // 只有拉丁字母：不指定，照旧

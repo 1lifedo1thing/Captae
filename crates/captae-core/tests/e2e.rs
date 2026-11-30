@@ -235,8 +235,12 @@ async fn end_to_end() {
     assert!(ffmpeg::burn_subtitles(&core.toolbox(), &a.path, &txt, |_| {}).await.is_err());
     if ffmpeg::has_filter(&core.toolbox(), "subtitles").await {
         let cues = vec![subtitle::Cue { start: 0.5, end: 2.0, text: "你好".into() }];
-        let b = subtitle::burn(&core, &a.path, &cues, |_| {}).await.unwrap();
-        assert!(b.exists());
+        match subtitle::burn(&core, &a.path, &cues, |_| {}).await {
+            Ok(b) => assert!(b.exists()),
+            // Linux 上没装中日韩字体（Docker 的 Ubuntu 镜像）：不烧出满屏方框，先说清楚（issue #5）
+            Err(e) if cfg!(target_os = "linux") && e.to_string().contains("fonts-noto-cjk") => {}
+            Err(e) => panic!("{e:#}"),
+        }
     }
 
     // 6. 预设「参考片段」：下载 1080p → 只留前 30 秒 → 去掉声音 → 转为 WebM（对本地文件跑下载后的步骤）

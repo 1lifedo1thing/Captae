@@ -322,7 +322,10 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   烧字幕的字体（`ffmpeg::cjk_font`，issue #5，2026-11-30）：不指定时 libass 用 Arial，中日韩的字靠系统找补字字体；macOS 上 CoreText 先给系统私有目录的
   `PingFangUI.ttc`，libass 打不开（`Error opening font`），有的电脑接着找得到下载好的苹方，有的找不到，字就成了方框。所以 SRT / VTT 里有韩文、假名、汉字时
   直接 `force_style='FontName=…'`：macOS 冬青黑体（Hiragino Sans GB，GB18030，繁体也有）/ Hiragino Sans / Apple SD Gothic Neo，Windows 微软雅黑 / Yu Gothic / Malgun Gothic，
-  Linux Noto Sans CJK SC / JP / KR（没装时 fontconfig 照旧找别的）。ASS 有自己的样式，不动。
+  Linux Noto Sans CJK SC / JP / KR。ASS 有自己的样式，不动。
+  Linux 上系统没装这种文字的字体时（`fc-list :lang=zh-cn|ja|ko` 查不到），指定字体也没用（fontconfig 退回 DejaVu，照样方框），先报「先装 fonts-noto-cjk」、不烧；fc-list 不在时不拦。
+  三个平台实测（Devin，0.4.0 包里的 ffmpeg）：Windows 走 DirectWrite，不指定也会补字（中文补成微软正黑 UI），指定后直接用微软雅黑 / Yu Gothic / Malgun Gothic；
+  Ubuntu 没装中日韩字体时不管指不指定都是方框（和 issue #5 一样），装了 fonts-noto-cjk 后不指定会把中文、韩文都补成日文字形，指定后各用各的。
 - 发给 AI：一个视频变成 AI 能直接读的材料——720p 下载（已经在素材库里就直接用）、取文字稿（网站字幕优先，其次本地识别）、挑关键画面（每秒 4 帧扫一遍全片，按时长平均分段，每段取变化最大的那次换镜头稳定后的画面、没有换镜头取中间，避开黑场闪白；默认按时长 6–12 张，AI 助手最多可要 20 张，见 `ffmpeg::keyframes`），
   写出 `context.md`、`frames/`、`transcript.srt`、`meta.json`，再把文字、HTML 和图片文件放进剪贴板。插件里的「发给 AI」带浏览器的登录状态（同一个开关），AI 助手调 `share_video` 不带。
   多视频的帖子：插件认出网页上是哪一个时带 `playlist_item`（`ShareOpts`，插件 → 宿主 → 本机接口一路带过来），只下、只发那一个（这时不按帖子地址找素材库里已有的，同一条帖子的几个视频记的是同一个地址）；

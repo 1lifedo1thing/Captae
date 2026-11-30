@@ -361,5 +361,6 @@
   "语音识别没有完成：{reason}": "Speech recognition didn't finish: {reason}",
   "语音识别没有完成（退出码 {code}）": "Speech recognition didn't finish (exit code {code})",
   "建 Python 环境失败：环境里没有 pip。再点一次安装会重新建": "Couldn't create the Python environment: it has no pip. Click Install again to rebuild it",
-  "语音识别组件起不来：这台电脑缺少微软的 Visual C++ 运行库。装上以后重新打开 Captae 再试：{url}": "The speech recognition components can't start: this computer is missing Microsoft's Visual C++ runtime. Install it, reopen Captae, then try again: {url}"
+  "语音识别组件起不来：这台电脑缺少微软的 Visual C++ 运行库。装上以后重新打开 Captae 再试：{url}": "The speech recognition components can't start: this computer is missing Microsoft's Visual C++ runtime. Install it, reopen Captae, then try again: {url}",
+  "这台电脑上没有中日韩文字的字体，烧进画面会是方框。先装上 Noto CJK 字体（Ubuntu、Debian：sudo apt install fonts-noto-cjk），再试": "This computer has no Chinese, Japanese or Korean font, so the burned-in subtitles would show up as boxes. Install the Noto CJK fonts first (Ubuntu, Debian: sudo apt install fonts-noto-cjk), then try again"
 }

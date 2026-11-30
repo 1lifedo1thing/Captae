@@ -361,5 +361,6 @@
   "语音识别没有完成：{reason}": "La reconnaissance vocale ne s’est pas terminée : {reason}",
   "语音识别没有完成（退出码 {code}）": "La reconnaissance vocale ne s’est pas terminée (code de sortie {code})",
   "建 Python 环境失败：环境里没有 pip。再点一次安装会重新建": "Impossible de créer l’environnement Python : pip est absent. Cliquez de nouveau sur Installer pour le recréer",
-  "语音识别组件起不来：这台电脑缺少微软的 Visual C++ 运行库。装上以后重新打开 Captae 再试：{url}": "Les composants de reconnaissance vocale ne peuvent pas démarrer : il manque le runtime Visual C++ de Microsoft sur cet ordinateur. Installez-le, rouvrez Captae, puis réessayez : {url}"
+  "语音识别组件起不来：这台电脑缺少微软的 Visual C++ 运行库。装上以后重新打开 Captae 再试：{url}": "Les composants de reconnaissance vocale ne peuvent pas démarrer : il manque le runtime Visual C++ de Microsoft sur cet ordinateur. Installez-le, rouvrez Captae, puis réessayez : {url}",
+  "这台电脑上没有中日韩文字的字体，烧进画面会是方框。先装上 Noto CJK 字体（Ubuntu、Debian：sudo apt install fonts-noto-cjk），再试": "Cet ordinateur n’a pas de police chinoise, japonaise ou coréenne : les sous-titres incrustés s’afficheraient sous forme de carrés. Installez d’abord les polices Noto CJK (Ubuntu, Debian : sudo apt install fonts-noto-cjk), puis réessayez"
 }
