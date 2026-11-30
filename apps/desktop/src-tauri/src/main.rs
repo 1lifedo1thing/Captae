@@ -562,6 +562,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // 主窗口不跳去别的网站：Linux 上从网页拖进来的链接会让它直接打开那个网页，拦下来当成拖进来的链接下载（drag_link.rs）
+        .plugin(drag_link::nav_guard())
         // Captae 自己的更新（app_update.rs）：只在 Rust 里用，页面不直接调插件（没给 updater:* 权限）
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {

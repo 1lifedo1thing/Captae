@@ -3,6 +3,7 @@
 // 文件留在原来的位置（素材库记它的路径，和「导入」一样），不复制一份。
 // 事件：Tauri 的 onDragDropEvent（它接管了窗口的系统拖放，网页自己收不到 drop）。拖链接进来时各平台不一样（src-tauri/src/drag_link.rs）：
 // Linux 链接当成一条「路径」来；macOS 路径是空的，问后端 drag_link 读系统的拖放剪贴板；Windows 没有事件，只能拖文件。
+// Linux 上从网页里（不是地址栏）拖来的链接没有 Tauri 的事件，WebKitGTK 要直接打开那个网页：后端拦下来发 captae://drop-link，这里接着下载。
 // 演示：浏览器里 ?mock&drop=files|link 时一直显示。
 // 动效（MOTION.md 第 3 节 n）：蒙层和卡片一起淡入 150ms --ease-out-quint，卡片从 .98 起；拖出窗口、松手时 120ms 淡出（过渡，淡出途中又拖回来时从当时的样子接着淡入，不闪）。
 // 减少动效时只淡入淡出。
@@ -81,6 +82,14 @@ function drop(k: NonNullable<DragKind>) {
     });
 }
 
+/** 同一条链接 3 秒内只下一次（万一 Tauri 的事件和 captae://drop-link 都来了） */
+let lastDrop = { url: "", at: 0 };
+function dropLink(url: string) {
+  if (url === lastDrop.url && Date.now() - lastDrop.at < 3000) return;
+  lastDrop = { url, at: Date.now() };
+  drop({ kind: "link", url });
+}
+
 /** 从页面里面开始的拖动（选中一段文字、链接拖一下）：Tauri 一样当成拖进窗口，macOS 上拖放剪贴板里就是那段文字，不能当成要下载。
  *  dragstart 时记下时间，dragend、松手时清掉；万一没收到 dragend，一分钟后也不算了 */
 let innerDrag = 0;
@@ -119,16 +128,32 @@ export function useDrop(): DragKind {
         if (my !== seq) return;
         if (p.type === "enter") return set(k);
         set(null);
-        if (k) drop(k);
+        if (k) (k.kind === "link" ? dropLink(k.url) : drop(k));
       })
       .then((u) => {
         if (dead) u();
         else off = u;
       })
       .catch(() => undefined);
+    // 主窗口要跳去别的网站时后端拦下来的那条链接（Linux 上从网页里拖进来的）：页面里自己拖的、有弹窗开着时不接
+    let offNav: (() => void) | null = null;
+    listen<string>("captae://drop-link", (e) => {
+      if (fromInside()) {
+        innerDrag = 0;
+        return;
+      }
+      if (document.querySelector("dialog[open]")) return;
+      dropLink(e.payload);
+    })
+      .then((u) => {
+        if (dead) u();
+        else offNav = u;
+      })
+      .catch(() => undefined);
     return () => {
       dead = true;
       off?.();
+      offNav?.();
     };
   }, []);
   return drag;
