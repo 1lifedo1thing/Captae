@@ -255,12 +255,17 @@ impl Core {
                 }
             }
             if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr);
+                // 建了一半的环境删掉：留着的话下次点安装会当成建好了（2026-11-30 Devin 的 Ubuntu 上实测：没装 python3-venv 时 venv 建失败、目录还在）
+                let _ = tokio::fs::remove_dir_all(&venv).await;
+                // stdout、stderr 一起看：Debian、Ubuntu 的「ensurepip 不可用，请装 python3-venv」打在 stdout 上（2026-11-30 Docker 的 Ubuntu 22.04 实测），
+                // 原来只看 stderr，第一次点安装只说「建 Python 环境失败：」后面是空的
+                let err = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                tracing::warn!("建语音识别的 Python 环境失败：{}", err.trim());
                 // Debian、Ubuntu 的 python3 不带 venv（要另装 python3-venv），报的是 ensurepip 不可用
                 if cfg!(target_os = "linux") && (err.contains("ensurepip") || err.contains("python3-venv")) {
                     bail!(tr!("建 Python 环境失败：系统的 Python 没有 venv 组件，请先安装 python3-venv（Ubuntu、Debian：sudo apt install python3-venv）"));
                 }
-                bail!(tr!("建 Python 环境失败：{error}", error = err.lines().last().unwrap_or("")));
+                bail!(tr!("建 Python 环境失败：{error}", error = err.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")));
             }
         }
 
@@ -475,6 +480,26 @@ mod tests {
         let e = core.install_whisper("tiny", |_, _, _| {}).await.unwrap_err().to_string();
         assert!(e.contains(if cfg!(target_os = "linux") { "python3-venv" } else { "pip" }), "{e}");
         assert!(!venv.exists(), "没有 pip 的环境删掉了，下次重建");
+    }
+
+    #[tokio::test]
+    async fn failed_venv_leaves_nothing_behind() {
+        // 系统的 Python 没有 ensurepip（Ubuntu、Debian 没装 python3-venv）：点安装说清楚要装 python3-venv，连点几次都不留下建了一半的环境
+        let Some(base) = crate::tools::which("python3") else { return eprintln!("skip: no python3") };
+        let has_ensurepip = std::process::Command::new(&base).args(["-c", "import ensurepip"]).status().map(|s| s.success()).unwrap_or(true);
+        if has_ensurepip || !cfg!(target_os = "linux") {
+            return eprintln!("skip: 这台的 python3 有 ensurepip（在没装 python3-venv 的 Ubuntu 上跑，比如 Docker 的 captae-linux-build:22.04）");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::config::Paths::portable(dir.path());
+        paths.ensure().unwrap();
+        std::fs::write(paths.settings(), br#"{"autoUpdate": false}"#).unwrap();
+        let core = Core::open(crate::queue::Options { paths: paths.clone(), sidecar_dir: None, restore: false }).await.unwrap();
+        for _ in 0..2 {
+            let e = core.install_whisper("tiny", |_, _, _| {}).await.unwrap_err().to_string();
+            assert!(e.contains("python3-venv"), "{e}");
+            assert!(!core.whisper_venv().exists(), "建了一半的环境删掉了");
+        }
     }
 
     #[test]
