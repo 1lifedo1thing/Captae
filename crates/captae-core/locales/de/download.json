@@ -372,5 +372,7 @@
   "这是图片，没有时间段可选，整个下载": "Das ist ein Bild, es gibt keinen Abschnitt – es wird ganz heruntergeladen",
   "只下 {range} 这一段": "Nur {range} wird heruntergeladen",
   "这个文件不知道有多长，没法截一段，整个保存": "Die Länge der Datei ist unbekannt, daher kann nicht gekürzt werden – sie wird ganz gespeichert",
-  "下载完了整个文件，正在截出 {range} 这一段": "Ganze Datei heruntergeladen, {range} wird herausgeschnitten"
+  "下载完了整个文件，正在截出 {range} 这一段": "Ganze Datei heruntergeladen, {range} wird herausgeschnitten",
+  "结束时间超过了视频的长度，就是整个视频，整个下载": "Die Endzeit liegt hinter dem Ende des Videos – das ist das ganze Video, es wird ganz heruntergeladen",
+  "截不出 {range} 这一段（{err}），整个保存": "{range} konnte nicht ausgeschnitten werden ({err}) – die Datei wird ganz gespeichert"
 }

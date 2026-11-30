@@ -118,6 +118,8 @@ struct Via {
     name: String,
     /// 插件来报到过了
     heard: bool,
+    /// 等了 `HEAR_WAIT` 还没来报到：工具条先说「插件没连上」，令牌照样留着，浏览器启动得慢、晚一点来报到时照样接上
+    late: bool,
 }
 
 /// 打开浏览器以后等插件来报到多久，过了就当插件没连上
@@ -207,9 +209,10 @@ fn bar_state(s: &Session) -> Value {
         "auto": s.kind == Kind::Login && login::site_by_id(&s.key).is_some(),
         // 在浏览器里登录（验证没有：验证结果和 User-Agent、TLS 指纹绑在一起，浏览器里的拿回来用不了）
         "browser": (s.kind == Kind::Login).then(|| match (&s.via, s.noext) {
-            (Some(v), _) => json!({"state": "waiting", "name": v.name}),
-            (None, true) => json!({"state": "noext"}),
-            (None, false) => json!({"state": "ready"}),
+            (Some(v), _) if !v.late => json!({"state": "waiting", "name": v.name}),
+            // 等超时的（late）也算插件没连上：令牌还留着，晚到的报到会把它换回 waiting
+            (_, true) => json!({"state": "noext"}),
+            (_, false) => json!({"state": "ready"}),
         }),
     })
 }
@@ -1298,10 +1301,14 @@ pub async fn login_done(app: AppHandle) -> R<()> {
         }
     };
     // 没有登录规则的网站在浏览器里登录过：浏览器交来的最新一份合并写进存储（不删原来的：用户也可能是在窗口里登录的）
-    let from_browser = !picked.is_empty();
-    if from_browser {
+    // 一个都没写进去时不算「登录过」（不然记成登录了，下载照样要登录）
+    let mut from_browser = false;
+    if !picked.is_empty() {
         match set_cookies(&app, picked).await {
-            Ok(n) => tracing::info!("在浏览器里登录：{key} 写进了浏览器里的 {n} 个 cookie"),
+            Ok(n) => {
+                tracing::info!("在浏览器里登录：{key} 写进了浏览器里的 {n} 个 cookie");
+                from_browser = n > 0;
+            }
             Err(err) => tracing::warn!("在浏览器里登录：{key} 的 cookie 没写进登录存储：{err:#}"),
         }
     }
@@ -1365,7 +1372,7 @@ pub async fn login_browser(app: AppHandle, st: State<'_, App>, on: bool) -> R<()
                 s.noext = true;
             }
             (Some((id, b)), true) => {
-                s.via = Some(Via { token: token.clone(), name: b.as_ref().map(|b| b.name.to_string()).unwrap_or_else(|| id.clone()), heard: false });
+                s.via = Some(Via { token: token.clone(), name: b.as_ref().map(|b| b.name.to_string()).unwrap_or_else(|| id.clone()), heard: false, late: false });
                 s.noext = false;
             }
         }
@@ -1392,26 +1399,30 @@ pub async fn login_browser(app: AppHandle, st: State<'_, App>, on: bool) -> R<()
     let gen = snap.gen;
     if let Err(err) = opened {
         tracing::info!("在浏览器里登录：浏览器打不开：{err}");
-        give_up_browser(&app, gen, &token);
+        give_up_browser(&app, gen, &token, false);
         return Ok(());
     }
-    // 插件一直没来报到（没装、被关掉了、浏览器里装的是旧版）：当成没连上
+    // 插件一直没来报到（没装、被关掉了、浏览器里装的是旧版）：当成没连上。令牌留着：浏览器冷启动、恢复一堆标签页时可能要十几秒，晚到的照样接
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(HEAR_WAIT).await;
-        give_up_browser(&a, gen, &token);
+        give_up_browser(&a, gen, &token, true);
     });
     Ok(())
 }
 
-/// 这一次还在等这个令牌、插件还没来报到：不等了，工具条换成「插件没连上」
-fn give_up_browser(app: &AppHandle, gen: u64, token: &str) {
+/// 这一次还在等这个令牌、插件还没来报到：不等了，工具条换成「插件没连上」。
+/// keep：令牌留着（等超时了：晚到的报到照样接，工具条再换回来）；不留（浏览器打不开）就作废
+fn give_up_browser(app: &AppHandle, gen: u64, token: &str, keep: bool) {
     let snap = {
         let st = app.state::<Login>();
         let mut cur = st.cur.lock().unwrap();
         let Some(s) = cur.as_mut().filter(|s| s.gen == gen && s.via.as_ref().is_some_and(|v| v.token == token && !v.heard)) else { return };
         tracing::info!("在浏览器里登录：插件没来报到，当成没连上（{}）", s.key);
-        s.via = None;
+        match s.via.as_mut() {
+            Some(v) if keep => v.late = true,
+            _ => s.via = None,
+        }
         s.noext = true;
         s.clone()
     };
@@ -1445,11 +1456,20 @@ impl login::Handoff for DesktopHandoff {
         let r = self.session_of(&token).map(|(key, gen)| {
             let st = self.0.state::<Login>();
             let mut url = String::new();
+            // 等超时以后才来报到的（浏览器启动得慢）：工具条从「插件没连上」换回「等着」
+            let mut back = None;
             if let Some(s) = st.cur.lock().unwrap().as_mut().filter(|s| s.gen == gen) {
                 if let Some(v) = s.via.as_mut() {
                     v.heard = true;
+                    if std::mem::take(&mut v.late) {
+                        s.noext = false;
+                        back = Some(s.clone());
+                    }
                 }
                 url = s.target.clone();
+            }
+            if let Some(snap) = back {
+                push_bar(&self.0, &snap);
             }
             tracing::info!("在浏览器里登录：插件来报到了（{key}）");
             // name 按 Captae 现在的语言（插件的界面跟 Captae 同一种语言）
@@ -1476,9 +1496,32 @@ impl login::Handoff for DesktopHandoff {
             if !login::logged_in(&key, &plain, now_secs()) {
                 return Ok(json!({"done": false}));
             }
-            // 浏览器里已经登录了：先删掉登录存储里这个网站原来的（免得两个账号的 cookies 混在一起），再换上浏览器里的，结束这一次
-            let removed = delete_cookies(&app, login::handoff_domains(&key)).await?;
-            let n = set_cookies(&app, got).await?;
+            // 浏览器里已经登录了：先删掉登录存储里这个网站原来的（免得两个账号的 cookies 混在一起），再换上浏览器里的，结束这一次。
+            // 原来的先记下：浏览器的写不进去（某个系统的存储不收）时放回去，不把窗口里原有的登录弄丢、也不把没写进去说成登录好了
+            let domains = login::handoff_domains(&key);
+            let old: Vec<BrowserCookie> = all_cookies(&app)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|c| c.writable() && domains.iter().any(|d| c.related_to(d)))
+                .map(|cookie| BrowserCookie { cookie, same_site: None })
+                .collect();
+            let removed = delete_cookies(&app, domains.clone()).await?;
+            let n = match set_cookies(&app, got).await {
+                Ok(n) => n,
+                Err(err) => {
+                    tracing::warn!("在浏览器里登录：{key} 的 cookie 写登录存储出错：{err:#}");
+                    0
+                }
+            };
+            // 写完回读核对：登录 cookie 真的在存储里了才算登录好
+            if !all_cookies(&app).await.is_ok_and(|c| login::logged_in(&key, &c, now_secs())) {
+                let _ = delete_cookies(&app, domains).await;
+                let back = set_cookies(&app, old).await.unwrap_or(0);
+                tracing::warn!("在浏览器里登录：{key} 写进 {n} 个以后存储里还是没有登录 cookie，放回了原来的 {back} 个（删掉的是 {removed} 个），接着等");
+                // 回 done: false：插件记下这一份、不再重复交，浏览器里的 cookie 再变时才交
+                return Ok(json!({"done": false}));
+            }
             tracing::info!("在浏览器里登录：{key} 换上了浏览器里的 {n} 个 cookie（删掉原来的 {removed} 个）");
             end(&app, End::Done(How::Login), Some(gen));
             // 用户这时在浏览器里：把 Captae 拿回前面，看得到任务接着下了

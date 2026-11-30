@@ -1132,7 +1132,14 @@ impl Core {
                         sec.end = None;
                     }
                 }
-                Some(sec)
+                // 从 0 开始、结束又超过了时长：其实就是整个视频，按整个下载（不标片段、走平常的下载引擎）。
+                // 留着 {start: 0} 的话存进 queue.json，下次打开时过不了 Section::check，这条任务会悄悄丢掉
+                if sec.start == 0.0 && sec.end.is_none() {
+                    Self::drop_section(&h, sec, tr!("结束时间超过了视频的长度，就是整个视频，整个下载"));
+                    None
+                } else {
+                    Some(sec)
+                }
             }
             Some(_) => {
                 h.update(|j| j.warn(tr!("这是图片，没有时间段可选，整个下载")));
@@ -1281,16 +1288,36 @@ impl Core {
         Ok(())
     }
 
-    /// 直链、M3U8 下完的整个文件：截出要的那一段，删掉整个文件，返回片段的路径。图片原样留着
+    /// 这个任务不再只下一段（其实是整个视频、截不了）：去掉时间段，入库时就不当成片段、标题不带时间段；
+    /// 任务上 `fmt` 里的「只下 …」也去掉，记一句为什么
+    fn drop_section(h: &JobHandle, sec: Section, why: String) {
+        let tail = format!(" · {}", tr!("只下 {range}", range = sec.label()));
+        h.update(|j| {
+            j.section = None;
+            j.req.section = None;
+            if let Some(f) = j.fmt.strip_suffix(&tail) {
+                j.fmt = f.to_string();
+            }
+            j.warn(why);
+        });
+    }
+
+    /// 直链、M3U8 下完的整个文件：截出要的那一段，删掉整个文件，返回片段的路径。
+    /// 图片、读不出时长、截失败时整个保存（不标片段），不让下好的整个文件白下
     async fn cut_section(&self, h: &JobHandle, tools: &Toolbox, full: &Path, sec: Section) -> Result<PathBuf> {
         let info = crate::ffmpeg::probe(tools, full).await?;
         let Some(d) = info.duration.filter(|d| *d > 0.0 && info.kind != "image") else {
-            h.update(|j| j.warn(tr!("这个文件不知道有多长，没法截一段，整个保存")));
+            Self::drop_section(h, sec, tr!("这个文件不知道有多长，没法截一段，整个保存"));
             return Ok(full.to_path_buf());
         };
         if sec.start >= d {
             let _ = tokio::fs::remove_file(full).await;
             return Err(anyhow!(tr!("开始时间 {start} 超过了视频的长度 {dur}", start = crate::util::clock(sec.start.max(1.0)), dur = crate::util::clock(d))));
+        }
+        // 直链下载前多半读不到时长，下载那一步认不出「从 0 开始、结束超过时长」：这里再认一次，就是整个视频，不截、不标片段
+        if sec.start == 0.0 && sec.end.is_none_or(|e| e >= d) {
+            Self::drop_section(h, sec, tr!("结束时间超过了视频的长度，就是整个视频，整个下载"));
+            return Ok(full.to_path_buf());
         }
         h.update(|j| {
             j.phase = Phase::Post;
@@ -1300,12 +1327,27 @@ impl Core {
         });
         let o = crate::ffmpeg::TrimOpts { start: sec.start, end: sec.end.map_or(d, |e| e.min(d)), precise: sec.precise, ..Default::default() };
         let h2 = h.clone();
-        let out = crate::ffmpeg::trim(tools, full, &o, None, vec![], move |p| {
+        match crate::ffmpeg::trim(tools, full, &o, None, vec![], move |p| {
             h2.update(|j| j.merge = p * 100.0);
         })
-        .await;
-        let _ = tokio::fs::remove_file(full).await;
-        out
+        .await
+        {
+            Ok(part) => {
+                let _ = tokio::fs::remove_file(full).await;
+                Ok(part)
+            }
+            // Captae 正在退出：ffmpeg 是被结束的，照旧算没下完（下次打开重新下）
+            Err(e) if crate::tools::quitting() => {
+                let _ = tokio::fs::remove_file(full).await;
+                Err(e)
+            }
+            // 截失败（编码截不了、文件有点坏、磁盘满……）：整个文件已经下好了，整个保存并说明，不删掉让人从头再下
+            Err(e) => {
+                tracing::warn!("截取一段失败，整个保存：{e:#}");
+                Self::drop_section(h, sec, tr!("截不出 {range} 这一段（{err}），整个保存", range = sec.label(), err = crate::errors::from_anyhow(&e, "").message));
+                Ok(full.to_path_buf())
+            }
+        }
     }
 
     /// 下载完（或者录完）的文件：核对下到的是不是媒体、是不是只有试看片段（FIXES 第 7、8、9 项），再入库，
@@ -1735,7 +1777,12 @@ impl Core {
         for x in v {
             let Ok(mut req) = serde_json::from_value::<AddRequest>(x["req"].clone()) else { continue };
             req.from_sniff = true;
-            if let Ok(j) = self.add(req) {
+            // 时间段过不了核对（旧版本存下的、或者改过规则）时去掉时间段再加，不把整条任务丢掉
+            let added = match self.add(req.clone()) {
+                Err(_) if req.section.is_some() => self.add(AddRequest { section: None, ..req }),
+                r => r,
+            };
+            if let Ok(j) = added {
                 let title = x["title"].as_str().map(str::to_string);
                 let saved = &x["job"];
                 // 点「重新打开」装更新之前停下来的（hold_for_update）：恢复成暂停，但不写「点继续接着下」，桌面端确认更新过以后马上接着下
@@ -2168,6 +2215,25 @@ mod tests {
 
     /// 点「重新打开」装更新：正在下载、排队的停下来做记号，新版打开后按记号接着下。
     /// 任务编号每次打开都重新排（Devin 的 Linux D5：caf2129 记的是旧编号，新版里对不上，任务一直暂停着）
+    #[tokio::test]
+    async fn restore_keeps_job_with_bad_section() {
+        // 旧版本存下的时间段过不了核对（比如 {start: 0}，就是整个视频）：去掉时间段恢复，不把整条任务丢掉
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::portable(dir.path());
+        paths.ensure().unwrap();
+        std::fs::write(paths.settings(), br#"{"autoUpdate": false, "ytdlpPath": "/nonexistent/captae-test/yt-dlp", "aria2Path": "/nonexistent/captae-test/aria2c"}"#).unwrap();
+        let saved = serde_json::json!([
+            {"req": {"url": "https://example.invalid/a.mp4", "section": {"start": 0.0, "end": null, "precise": false}}, "title": "整个", "job": {"state": "pause", "phase": "dl", "log": []}},
+            {"req": {"url": "https://example.invalid/b.mp4", "section": {"start": 3.0, "end": 9.0, "precise": false}}, "title": "一段", "job": {"state": "pause", "phase": "dl", "log": []}}
+        ]);
+        std::fs::write(paths.data.join("queue.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
+        let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: true }).await.unwrap();
+        let by = |t: &str| core.jobs().into_iter().find(|j| j.title == t);
+        let whole = by("整个").expect("时间段不合规的任务也恢复了");
+        assert!(whole.section.is_none() && whole.req.section.is_none());
+        assert_eq!(by("一段").unwrap().section, Some(Section { start: 3.0, end: Some(9.0), precise: false }));
+    }
+
     #[tokio::test]
     async fn held_for_update_follows_jobs_across_restart() {
         let dir = tempfile::tempdir().unwrap();

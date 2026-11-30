@@ -434,13 +434,18 @@ async function storeOf(tabId) {
 }
 
 const COOKIE_KEYS = ['name', 'value', 'domain', 'path', 'secure', 'httpOnly', 'hostOnly', 'expirationDate'];
-/** 这几个域名（连子域名）的 cookies，去掉重复的，只留 keys 里的字段。storeId：标签页所在的 cookie 存储（没有就是默认的） */
-async function cookiesOf(domains, storeId, keys = COOKIE_KEYS) {
+/** 这几个域名（连子域名）的 cookies，去掉重复的，只留 keys 里的字段。storeId：标签页所在的 cookie 存储（没有就是默认的）。
+ *  parents：再加上会发给这个主机的上级域名的（video.example.com 的登录 cookie 常设在 .example.com 上，按 domain 取不到） */
+async function cookiesOf(domains, storeId, keys = COOKIE_KEYS, parents = false) {
   const seen = new Set();
   const cookies = [];
+  const st = storeId ? { storeId } : {};
   for (const domain of domains) {
     let got = [];
-    try { got = await chrome.cookies.getAll(storeId ? { domain, storeId } : { domain }); } catch { /* 读不到就当没有 */ }
+    try { got = await chrome.cookies.getAll({ domain, ...st }); } catch { /* 读不到就当没有 */ }
+    if (parents) {
+      try { got = got.concat(await chrome.cookies.getAll({ url: `https://${domain}/`, ...st })); } catch { /* 同上 */ }
+    }
     for (const c of got) {
       const k = `${c.name}\t${c.domain}\t${c.path}`;
       if (seen.has(k)) continue;
@@ -521,12 +526,12 @@ async function cookieSig(list) {
 async function loginTick() {
   if (loginBusy) { loginAgain = true; return; }
   loginBusy = true;
+  const w = loginW;
   try {
-    const w = loginW;
     if (!w) return;
     if (w.until < Date.now()) { await loginStop(); return; }
-    // 带上 sameSite：Captae 照原样写进登录窗口的存储
-    const cookies = await cookiesOf(w.domains, await storeOf(w.tabId), [...COOKIE_KEYS, 'sameSite']);
+    // 带上 sameSite：Captae 照原样写进登录窗口的存储；连上级域名的一起取（Captae 那边按网站的域名再筛一次）
+    const cookies = await cookiesOf(w.domains, await storeOf(w.tabId), [...COOKIE_KEYS, 'sameSite'], true);
     const sig = await cookieSig(cookies);
     if (sig === loginSig) return;
     const r = await native('login-cookies', { token: w.token, cookies }, 20000);
@@ -534,8 +539,9 @@ async function loginTick() {
     loginSig = sig;
     if (r && r.done) await loginStop();
   } catch (e) {
-    // Captae 一时没回话（正忙、超时）：下一次再交；这一次已经结束、Captae 关了、宿主没装：不再等
-    if (['LOGIN_GONE', 'APP_NOT_RUNNING', 'HOST_MISSING'].includes(e && e.code)) await loginStop();
+    // Captae 一时没回话（正忙、超时）：下一次再交；这一次已经结束、Captae 关了、宿主没装：不再等。
+    // 只停这一轮：等回话的时候用户可能已经点了新的一次「在浏览器里登录」，上一轮迟到的 LOGIN_GONE 不能把新的也停掉
+    if (['LOGIN_GONE', 'APP_NOT_RUNNING', 'HOST_MISSING'].includes(e && e.code) && loginW === w) await loginStop();
   } finally {
     loginBusy = false;
     if (loginAgain) { loginAgain = false; loginTick(); }

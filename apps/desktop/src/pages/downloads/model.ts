@@ -309,12 +309,14 @@ export function parseTime(s: string): number | null {
   return isFinite(total) ? total : null;
 }
 
-/** 时间写回输入框：整数秒写「1:23」，带小数的保留一位「1:23.5」 */
+/** 时间写回输入框：整数秒写「1:23」，带小数的最多保留两位「1:23.5」「1:23.25」。
+ *  先整体四舍五入到百分之一秒再拆：59.996 写成「1:00」，不会拆出「0:59.100」这种再读回来变了值的写法 */
 export function timeText(s: number): string {
-  const whole = Math.floor(s);
-  const frac = Math.round((s - whole) * 10);
+  const cs = Math.round(s * 100);
+  const whole = Math.floor(cs / 100);
+  const frac = String(cs % 100).padStart(2, "0").replace(/0+$/, "");
   const base = clock(whole) || "0:00";
-  return frac > 0 ? `${base}.${frac}` : base;
+  return frac ? `${base}.${frac}` : base;
 }
 
 /** 给人看的时间段：「1:23–4:56」「1:23–结尾」（和后端 Section::label 一样） */

@@ -372,5 +372,7 @@
   "这是图片，没有时间段可选，整个下载": "This is an image, so there's no part to choose. Downloading all of it",
   "只下 {range} 这一段": "Downloading only {range}",
   "这个文件不知道有多长，没法截一段，整个保存": "Can't tell how long this file is, so it can't be cut. Saving the whole file",
-  "下载完了整个文件，正在截出 {range} 这一段": "Downloaded the whole file, now cutting out {range}"
+  "下载完了整个文件，正在截出 {range} 这一段": "Downloaded the whole file, now cutting out {range}",
+  "结束时间超过了视频的长度，就是整个视频，整个下载": "The end time is past the end of the video, so this is the whole video. Downloading all of it",
+  "截不出 {range} 这一段（{err}），整个保存": "Couldn't cut out {range} ({err}). Saving the whole file"
 }

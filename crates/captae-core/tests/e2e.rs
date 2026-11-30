@@ -353,4 +353,17 @@ async fn section_download() {
     assert!(leftovers(&out).is_empty(), "{:?}", leftovers(&out));
     // 录直播不能只下一段
     assert!(core.add(AddRequest { url: format!("{base}/clip.mp4"), section: sec(1.0, None, false), record_live: true, ..Default::default() }).is_err());
+
+    // 6. 从 0 开始、结束超过了视频的长度：就是整个视频，按整个下载（不标片段，fmt 里的「只下 …」去掉，存进 queue.json 的也没有时间段）
+    let out = tmp.path().join("whole");
+    let j = core.add(AddRequest { url: format!("{base}/clip.mp4"), section: sec(0.0, Some(600.0), false), output_dir: Some(out.clone()), ..Default::default() }).unwrap();
+    assert!(j.fmt.contains("只下"), "{}", j.fmt);
+    let j = done(&core, j.id).await;
+    assert_eq!(j.state, JobState::Done, "{:?} {:?}", j.err, j.log);
+    assert!(j.section.is_none() && j.req.section.is_none(), "{:?}", j.section);
+    assert!(!j.fmt.contains("只下"), "{}", j.fmt);
+    let a = core.lib.get(j.asset_id.unwrap()).unwrap().unwrap();
+    assert!(!a.clip && !a.title.contains('–'), "{} {}", a.clip, a.title);
+    let full = dur(www.join("clip.mp4")).await;
+    assert!((dur(j.path.clone().unwrap()).await - full).abs() < 0.6, "整个视频");
 }
