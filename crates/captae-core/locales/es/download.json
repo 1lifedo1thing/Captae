@@ -374,5 +374,9 @@
   "这个文件不知道有多长，没法截一段，整个保存": "No se sabe cuánto dura este archivo, así que no se puede recortar; se guarda entero",
   "下载完了整个文件，正在截出 {range} 这一段": "Archivo descargado entero; recortando {range}",
   "结束时间超过了视频的长度，就是整个视频，整个下载": "El final es posterior al final del vídeo, así que es el vídeo entero; se descarga completo",
-  "截不出 {range} 这一段（{err}），整个保存": "No se pudo recortar {range} ({err}); se guarda el archivo entero"
+  "截不出 {range} 这一段（{err}），整个保存": "No se pudo recortar {range} ({err}); se guarda el archivo entero",
+  "这段文字里有{n}个链接，一次给一个": {
+    "one": "Este texto tiene {n} enlace. Pasa uno cada vez",
+    "other": "Este texto tiene {n} enlaces. Pasa uno cada vez"
+  }
 }

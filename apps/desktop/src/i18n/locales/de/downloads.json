@@ -197,7 +197,6 @@
   "Sintel 预告片": "Sintel-Trailer",
   "M3U8 测试流": "M3U8-Teststream",
   "已取消": "Abgebrochen",
-  "剪贴板里不是链接": "Die Zwischenablage enthält keinen Link",
   "已加入排队": "Zur Warteschlange hinzugefügt",
   "取消这次录制？": "Diese Aufnahme abbrechen?",
   "取消这个下载？": "Diesen Download abbrechen?",
@@ -262,5 +261,31 @@
   "结尾": "Bis zum Schluss",
   "精确到帧，要重新编码，慢一些；不开时按关键帧切，开头可能早一点": "Schneidet bildgenau, kodiert aber neu und dauert länger. Ausgeschaltet wird an Schlüsselbildern geschnitten, der Anfang kann etwas früher liegen",
   "改回整个下载": "Wieder ganz herunterladen",
-  "{start}–结尾": "{start}–Ende"
+  "{start}–结尾": "{start}–Ende",
+  "剪贴板里没有链接": "Kein Link in der Zwischenablage",
+  "加了{n}个下载": {
+    "one": "{n} Download hinzugefügt",
+    "other": "{n} Downloads hinzugefügt"
+  },
+  "{n}个链接认不出或者暂不支持，跳过了": {
+    "one": "{n} Link übersprungen, der nicht erkannt oder noch nicht unterstützt wird",
+    "other": "{n} Links übersprungen, die nicht erkannt oder noch nicht unterstützt werden"
+  },
+  "{n}个链接": {
+    "one": "{n} Link",
+    "other": "{n} Links"
+  },
+  "回车开始下载其中{n}个，其余的认不出": {
+    "one": "Mit Return {n} davon herunterladen. Der Rest wird nicht erkannt",
+    "other": "Mit Return {n} davon herunterladen. Der Rest wird nicht erkannt"
+  },
+  "回车全部开始下载": "Mit Return alle herunterladen",
+  "素材库里已有": "Schon in der Mediathek",
+  "链接从{time}开始": "Link beginnt bei {time}",
+  "只下这一段": "Nur diesen Abschnitt herunterladen",
+  "从分享的文字里取出了链接": "Link aus dem geteilten Text übernommen",
+  "{n}个没加上：{reason}": {
+    "one": "{n} wurde nicht hinzugefügt: {reason}",
+    "other": "{n} wurden nicht hinzugefügt: {reason}"
+  }
 }

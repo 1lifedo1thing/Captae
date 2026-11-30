@@ -1020,7 +1020,11 @@ export function createMock() {
       emit({ type: "settings", settings: { ...state.settings } });
       return state.settings.saveDir;
     },
-    read_clipboard: () => "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+    // 演示：?share 时剪贴板里是抖音「分享」复制出来的一段文字（输入框只取里面的链接）
+    read_clipboard: () =>
+      q.has("share") ? "3.85 复制打开抖音，看看【Blender 基金会的作品】大兔子和三只松鼠 # 开放电影 https://v.douyin.com/iRNBho6u/ 07/18 a@B.gO kcN:/ " : "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+    // 素材库里有没有这个链接（演示：Big Buck Bunny 那条下过了）
+    library_find_url: ({ url }) => (String(url).includes("aqz-KE-bpKQ") ? { id: 128, title: "Big Buck Bunny · 60fps 4K" } : null),
     // 页面开始听事件以后问一次（真后端：复制后 1 分钟内把 Captae 拿到前面才问）。演示带 ?clip 时当作刚复制过，问一次
     clip_check: () => {
       if (!q.has("clip") || clipAsked) return;

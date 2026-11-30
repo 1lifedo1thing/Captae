@@ -197,7 +197,6 @@
   "Sintel 预告片": "Tráiler de Sintel",
   "M3U8 测试流": "Transmisión de prueba M3U8",
   "已取消": "Descarga cancelada",
-  "剪贴板里不是链接": "El portapapeles no contiene un enlace",
   "已加入排队": "Añadido a la cola",
   "取消这次录制？": "¿Cancelar esta grabación?",
   "取消这个下载？": "¿Cancelar esta descarga?",
@@ -265,5 +264,31 @@
   "结尾": "Hasta el final",
   "精确到帧，要重新编码，慢一些；不开时按关键帧切，开头可能早一点": "Corta en el fotograma exacto, pero recodifica y tarda más. Si está desactivado, corta en fotogramas clave y puede empezar un poco antes",
   "改回整个下载": "Volver a descargar todo",
-  "{start}–结尾": "{start}–final"
+  "{start}–结尾": "{start}–final",
+  "剪贴板里没有链接": "No hay ningún enlace en el portapapeles",
+  "加了{n}个下载": {
+    "one": "Se añadió {n} descarga",
+    "other": "Se añadieron {n} descargas"
+  },
+  "{n}个链接认不出或者暂不支持，跳过了": {
+    "one": "Se omitió {n} enlace que no se reconoce o aún no es compatible",
+    "other": "Se omitieron {n} enlaces que no se reconocen o aún no son compatibles"
+  },
+  "{n}个链接": {
+    "one": "{n} enlace",
+    "other": "{n} enlaces"
+  },
+  "回车开始下载其中{n}个，其余的认不出": {
+    "one": "Pulsa Retorno para descargar {n} de ellos. El resto no se reconoce",
+    "other": "Pulsa Retorno para descargar {n} de ellos. El resto no se reconoce"
+  },
+  "回车全部开始下载": "Pulsa Retorno para descargarlos todos",
+  "素材库里已有": "Ya está en tu biblioteca",
+  "链接从{time}开始": "El enlace empieza en {time}",
+  "只下这一段": "Descargar solo esta parte",
+  "从分享的文字里取出了链接": "Enlace sacado del texto compartido",
+  "{n}个没加上：{reason}": {
+    "one": "{n} no se añadió: {reason}",
+    "other": "{n} no se añadieron: {reason}"
+  }
 }

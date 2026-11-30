@@ -197,7 +197,6 @@
   "Sintel 预告片": "Bande-annonce de Sintel",
   "M3U8 测试流": "Flux de test M3U8",
   "已取消": "Annulé",
-  "剪贴板里不是链接": "Le presse-papiers ne contient pas de lien",
   "已加入排队": "Ajouté à la file d’attente",
   "取消这次录制？": "Annuler cet enregistrement ?",
   "取消这个下载？": "Annuler ce téléchargement ?",
@@ -262,5 +261,31 @@
   "结尾": "Jusqu’à la fin",
   "精确到帧，要重新编码，慢一些；不开时按关键帧切，开头可能早一点": "Coupe à l’image près, mais réencode et prend plus de temps. Désactivé, la coupe se fait sur les images clés et peut commencer un peu plus tôt",
   "改回整个下载": "Revenir au téléchargement complet",
-  "{start}–结尾": "{start}–fin"
+  "{start}–结尾": "{start}–fin",
+  "剪贴板里没有链接": "Aucun lien dans le presse-papiers",
+  "加了{n}个下载": {
+    "one": "{n} téléchargement ajouté",
+    "other": "{n} téléchargements ajoutés"
+  },
+  "{n}个链接认不出或者暂不支持，跳过了": {
+    "one": "{n} lien non reconnu ou pas encore pris en charge a été ignoré",
+    "other": "{n} liens non reconnus ou pas encore pris en charge ont été ignorés"
+  },
+  "{n}个链接": {
+    "one": "{n} lien",
+    "other": "{n} liens"
+  },
+  "回车开始下载其中{n}个，其余的认不出": {
+    "one": "Appuyez sur Retour pour en télécharger {n}. Les autres ne sont pas reconnus",
+    "other": "Appuyez sur Retour pour en télécharger {n}. Les autres ne sont pas reconnus"
+  },
+  "回车全部开始下载": "Appuyez sur Retour pour tout télécharger",
+  "素材库里已有": "Déjà dans la bibliothèque",
+  "链接从{time}开始": "Le lien commence à {time}",
+  "只下这一段": "Télécharger seulement cette partie",
+  "从分享的文字里取出了链接": "Lien extrait du texte partagé",
+  "{n}个没加上：{reason}": {
+    "one": "{n} n’a pas été ajouté : {reason}",
+    "other": "{n} n’ont pas été ajoutés : {reason}"
+  }
 }

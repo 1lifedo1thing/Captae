@@ -275,6 +275,14 @@ impl Core {
     // ------------------------------------------------------------------ 添加
 
     pub fn add(&self, mut req: AddRequest) -> Result<Job> {
+        // 交来的是一段文字（App「分享」复制出来的、插件和 AI 助手原样转来的）：取出里面的链接（detect::pick_links）；
+        // 有几条时不猜是哪一条，让调用方一次给一个（桌面端输入框自己会一条一条加）
+        let links = detect::pick_links(&req.url);
+        match links.len() {
+            0 => {}
+            1 => req.url = links.into_iter().next().unwrap_or_default(),
+            n => bail!(tr!("这段文字里有{n}个链接，一次给一个", n = n)),
+        }
         // 跳转包装（YouTube /redirect?q=…）、B 站语言前缀、Dropbox 分享页、Commons 文件页：先理顺（detect::canonical）
         req.url = detect::canonical(&req.url);
         let d = detect::detect(&req.url).ok_or_else(|| anyhow!(tr!("链接好像不完整，检查一下是不是少复制了开头的 https://")))?;
@@ -2038,6 +2046,25 @@ mod tests {
 
     fn ck(name: &str, value: &str, domain: &str) -> login::Cookie {
         login::Cookie { name: name.into(), value: value.into(), domain: domain.into(), path: "/".into(), secure: true, http_only: true, host_only: false, expires: None }
+    }
+
+    /// 插件、AI 助手原样转来一段分享文字：Core::add 取出里面那条链接；两条报错
+    #[tokio::test]
+    async fn add_takes_link_out_of_shared_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::portable(dir.path());
+        paths.ensure().unwrap();
+        let core = Core::open(Options { paths: paths.clone(), sidecar_dir: None, restore: true }).await.unwrap();
+        core.patch_settings(&serde_json::json!({"ytdlpPath": "/nonexistent/captae-test/yt-dlp", "aria2Path": "/nonexistent/captae-test/aria2c"})).unwrap();
+        // App「分享」复制出来的一段文字（插件、AI 助手原样转来）：取出里面那条链接
+        let j = core.add(AddRequest { url: "【开放电影幕后-哔哩哔哩】 https://www.bilibili.com/video/BV121yjzQEWf 看看".into(), ..Default::default() }).unwrap();
+        assert_eq!(j.url, "https://www.bilibili.com/video/BV121yjzQEWf");
+        core.act(j.id, JobAction::Cancel).ok();
+        // 两条链接：不猜，报错
+        let e = core.add(AddRequest { url: "https://youtu.be/aaaaaaaaaaa https://youtu.be/bbbbbbbbbbb".into(), ..Default::default() }).unwrap_err().to_string();
+        assert!(e.contains('2'), "{e}");
+        // 没有链接的文字：照旧说链接不完整
+        assert!(core.add(AddRequest { url: "复制打开抖音，看看".into(), ..Default::default() }).is_err());
     }
 
     /// 什么时候带登录状态（Core 这一层）、queue.json 里没有 cookie、等登录的任务、登录好以后重试
