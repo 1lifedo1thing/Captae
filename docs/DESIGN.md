@@ -315,6 +315,10 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   可以翻译（走设置里的「AI 模型」，见 6.1，没填就不提供）。
   取网站字幕时先读字幕列表，只下要的那一条（`subtitle::platform` → `fetch_one`，2026-11-28 改）：原来一次要 `zh.*,en.*,ja.*`，YouTube 会连机翻出来的几十种语言一起下，常被 429 拦。
   没指定语言时人工字幕、界面语言优先（`pick_track`；语言按 `subtitle::lang_base` 取，B 站的 AI 字幕代码是 `ai-zh`、`ai-en`，去掉 `ai-` 再取，算自动生成）；碰到 429 等 3 秒、8 秒各再试一次。实测 20 个有字幕的 YouTube 视频各下一条原始字幕，20 个都一次成功。
+  本地识别的安装（`whisper_setup.rs`，2026-11-30 改）：找到的 Python 是链接、用它建环境失败时，换成它指向的真程序再建一次（uv 在 ~/.local/bin 放的 python3.12 是链接，用链接建的环境找不到标准库；不一律换真路径，Homebrew 的真路径在 Cellar/<版本号> 下，升级后就没了）。建好环境先查有没有 pip（Debian、Ubuntu 没装 python3-venv 时 `python3 -m venv` 照样建出没有 pip 的环境、退出码还是成功），
+  没有就删掉环境、提示装 python3-venv；pip 装完先试 `import ctranslate2, onnxruntime, av, faster_whisper`，起不来不说「可以用了」。
+  转文字时 stderr 一直读着（原来接了管道没人读，警告多了会把进程卡住），失败带最后一行原因或退出码（`whisper_failure`）。Windows 上缺微软 VC++ 运行库时 `import onnxruntime` 报 `DLL load failed`，ctranslate2 建模型时直接崩（access violation，什么都不打印），所以转文字失败时在 Windows 上再跑一次 `import_check`，认出来就给出装运行库的地址、说装好后重开 Captae（2026-11-30 Devin 的 Windows Server 2022 实测：装 vcredist140 后要重开 Captae 才好）。
+  `captae_whisper.py` 的进度条类去掉 huggingface_hub 1.x 多传的 `name`（issue #3：macOS 15 的系统 Python 3.9 只装得上 1.8.0）。
 - 发给 AI：一个视频变成 AI 能直接读的材料——720p 下载（已经在素材库里就直接用）、取文字稿（网站字幕优先，其次本地识别）、挑关键画面（每秒 4 帧扫一遍全片，按时长平均分段，每段取变化最大的那次换镜头稳定后的画面、没有换镜头取中间，避开黑场闪白；默认按时长 6–12 张，AI 助手最多可要 20 张，见 `ffmpeg::keyframes`），
   写出 `context.md`、`frames/`、`transcript.srt`、`meta.json`，再把文字、HTML 和图片文件放进剪贴板。插件里的「发给 AI」带浏览器的登录状态（同一个开关），AI 助手调 `share_video` 不带。
   多视频的帖子：插件认出网页上是哪一个时带 `playlist_item`（`ShareOpts`，插件 → 宿主 → 本机接口一路带过来），只下、只发那一个（这时不按帖子地址找素材库里已有的，同一条帖子的几个视频记的是同一个地址）；

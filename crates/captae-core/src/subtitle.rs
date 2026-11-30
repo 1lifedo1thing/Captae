@@ -449,6 +449,19 @@ pub async fn whisper(core: &Core, media: &Path, lang: Option<&str>, model: &str,
     c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     // tools::spawn：取消、超时时（整个 future 被丢掉）Python 和它起的子进程一起结束，不留在后台继续识别
     let mut child = crate::tools::spawn(&mut c).context(tr!("启动语音识别失败"))?;
+    // stderr 一直读着：不读的话 Python 的警告多了会把管道写满、进程卡住；失败时拿最后几行说原因（原来只说「语音识别没有完成」）
+    let errp = child.stderr.take().unwrap();
+    let err_task = tokio::spawn(async move {
+        let mut tail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+        let mut r = BufReader::new(errp).lines();
+        while let Ok(Some(l)) = r.next_line().await {
+            if tail.len() >= 40 {
+                tail.pop_front();
+            }
+            tail.push_back(l);
+        }
+        tail.into_iter().collect::<Vec<_>>().join("\n")
+    });
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut cues = vec![];
     let mut language = lang.unwrap_or("").to_string();
@@ -464,11 +477,24 @@ pub async fn whisper(core: &Core, media: &Path, lang: Option<&str>, model: &str,
         }
     }
     let st = child.wait().await?;
+    let stderr = err_task.await.unwrap_or_default();
     if let Some(e) = err {
         bail!(e);
     }
     if !st.success() {
-        bail!(tr!("语音识别没有完成"));
+        tracing::warn!("语音识别没有完成（{st}）：{}", stderr.trim());
+        let mut why = stderr;
+        // Windows 上缺微软 VC++ 运行库时 ctranslate2 建模型那一步直接崩（access violation），什么原因都不打印
+        // （2026-11-30 Devin 的 Windows Server 2022 上实测）：再试一下 import onnxruntime，缺运行库时它会报 DLL load failed
+        if cfg!(windows) && !why.contains("DLL load failed") {
+            if let Ok(py) = tools.path(Tool::Python) {
+                if let Some((_, e)) = crate::whisper_setup::import_check(&py).await {
+                    why.push('\n');
+                    why.push_str(&e);
+                }
+            }
+        }
+        bail!(crate::whisper_setup::whisper_failure(st.code(), &why));
     }
     on(1.0);
     Ok((cues, language))
