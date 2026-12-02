@@ -165,6 +165,17 @@ pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Optio
         // DASH / HLS 分段站点：同时下几段，跟着「下载加速」走
         a.extend(["-N".into(), (n / 2).clamp(1, 8).to_string()]);
     }
+    let bilibili_chunked = req.section.is_none()
+        && !shape.image
+        && is_bilibili_url(&req.url)
+        && !req.raw_args.as_ref().is_some_and(|args| {
+            args.iter().any(|arg| arg == "--http-chunk-size" || arg.starts_with("--http-chunk-size="))
+        })
+        && !req.headers.keys().any(|key| key.eq_ignore_ascii_case("Range"));
+    if bilibili_chunked {
+        // 部分 B 站 CDN 要求媒体请求带 Range（yt-dlp #17847），用 8 MiB 分块让第一请求也带上。
+        a.extend(["--http-chunk-size".into(), "8388608".into()]);
+    }
     // 只下一段时 yt-dlp 用 ffmpeg 下，不交给 aria2c
     if let Some((aria, n)) = use_aria2.filter(|_| req.section.is_none() || shape.image) {
         a.extend([
@@ -175,6 +186,10 @@ pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Optio
             "--downloader-args".into(),
             format!("aria2c:-x{n} -s{n} -k1M"),
         ]);
+        if bilibili_chunked {
+            // B 站拆开的音视频常是独立的 HTTPS 文件，dash:native 管不到；分块要用原生 HTTP 下载器。
+            a.extend(["--downloader".into(), "http:native".into()]);
+        }
     }
     for (k, v) in &req.headers {
         a.push("--add-headers".into());
@@ -265,6 +280,12 @@ pub fn youtube_list_of(url: &str) -> Option<PlaylistRef> {
         return None;
     }
     Some(PlaylistRef { url: format!("https://www.youtube.com/playlist?list={id}"), id, count: None, index: None })
+}
+
+fn is_bilibili_url(url: &str) -> bool {
+    let Ok(u) = url::Url::parse(url.trim()) else { return false };
+    let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+    host == "bilibili.com" || host.ends_with(".bilibili.com") || host == "b23.tv"
 }
 
 /// B 站多 P 视频：链接里没写 `?p=` 时把各 P 都列出来让用户选（FIXES 第 18 项）；写了就只读那一 P
@@ -1736,6 +1757,63 @@ mod tests {
         assert!(Shape::of(Some(&info)).vertical);
         let pic = MediaInfo { ext: Some("jpg".into()), ..Default::default() };
         assert!(Shape::of(Some(&pic)).image && !Shape::of(None).image);
+    }
+
+    fn bilibili_test_args(req: &AddRequest, shape: Shape, aria: Option<(&Path, u32)>) -> Vec<String> {
+        download_args(req, Path::new("/o"), Path::new("/o/.captae-tmp/x"), None, aria, false, shape, true)
+    }
+
+    #[test]
+    fn args_bilibili_chunk_size() {
+        for url in ["https://www.bilibili.com/video/BV1LpD3YsETa?p=2", "https://BILIBILI.COM/video/BV1LpD3YsETa", "https://B23.TV/abc"] {
+            let r = AddRequest { url: url.into(), ..Default::default() };
+            let a = bilibili_test_args(&r, Shape::default(), None);
+            assert!(a.windows(2).any(|w| w == ["--http-chunk-size", "8388608"]), "{url}");
+        }
+    }
+
+    #[test]
+    fn args_other_sites_have_no_chunk_size() {
+        for url in ["https://www.youtube.com/watch?v=mC73amqYFpQ", "https://x.com/bilibili.com", "https://notbilibili.com/video/BV1LpD3YsETa", "https://bilibili.com.example.org/", "invalid url"] {
+            let r = AddRequest { url: url.into(), ..Default::default() };
+            let a = bilibili_test_args(&r, Shape::default(), Some((Path::new("/bin/aria2c"), 8)));
+            assert!(!a.iter().any(|v| v == "--http-chunk-size" || v == "http:native"), "{url}");
+        }
+    }
+
+    #[test]
+    fn args_bilibili_respect_chunk_size_and_range_overrides() {
+        let mut r = AddRequest { url: "https://b23.tv/abc".into(), ..Default::default() };
+        for raw in [vec!["--http-chunk-size".into(), "2M".into()], vec!["--http-chunk-size=2M".into()]] {
+            r.raw_args = Some(raw.clone());
+            let a = bilibili_test_args(&r, Shape::default(), None);
+            assert!(a.ends_with(&raw));
+            assert!(!a.iter().any(|v| v == "8388608"));
+        }
+        r.raw_args = None;
+        r.headers.insert("rAnGe".into(), "bytes=0-".into());
+        let a = bilibili_test_args(&r, Shape::default(), None);
+        assert!(a.windows(2).any(|w| w == ["--add-headers", "rAnGe:bytes=0-"]));
+        assert!(!a.iter().any(|v| v == "--http-chunk-size"));
+    }
+
+    #[test]
+    fn args_bilibili_skip_chunk_size_for_sections_and_images() {
+        let mut r = AddRequest { url: "https://b23.tv/abc".into(), ..Default::default() };
+        let a = bilibili_test_args(&r, Shape { image: true, ..Shape::default() }, None);
+        assert!(!a.iter().any(|v| v == "--http-chunk-size"));
+        r.section = crate::model::Section::parse("0-10", false);
+        assert!(r.section.is_some());
+        let a = bilibili_test_args(&r, Shape::default(), None);
+        assert!(!a.iter().any(|v| v == "--http-chunk-size"));
+    }
+
+    #[test]
+    fn args_bilibili_chunk_size_uses_native_http_with_aria2_enabled() {
+        let r = AddRequest { url: "https://b23.tv/abc".into(), ..Default::default() };
+        let a = bilibili_test_args(&r, Shape::default(), Some((Path::new("/bin/aria2c"), 8)));
+        assert!(a.windows(2).any(|w| w == ["--downloader", "http:native"]));
+        assert!(a.windows(2).any(|w| w == ["--downloader", "m3u8,dash:native"]));
     }
 
     /// giphy-1d28e6：媒体地址看到 Accept: text/html 就回网页
