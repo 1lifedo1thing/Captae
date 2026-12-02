@@ -182,19 +182,6 @@ scripts/build-release.sh                          # 准备附带程序、打 dmg
 更多：交接文档 `HANDOFF.md`（现状、测试情况、还没做的）、设计和架构 `docs/DESIGN.md`、界面规范 `docs/design/README.md`、动效规范 `docs/MOTION.md`、多语言 `docs/I18N.md`、
 许可证和商业模式 `docs/LICENSING.md`、给 AI 助手的说明 `skills/captae/SKILL.md`。
 
-## 路线图
-
-许可证会随着项目长大一步步放宽：
-
-| 什么时候 | Captae 自己的代码用什么许可证 |
-|---|---|
-| 现在 | AGPL-3.0-or-later |
-| GitHub 上达到 5000 个 star | 开始逐步切换到 MIT |
-| GitHub 上达到 1 万个 star | 开始切换到 Unlicense（放进公有领域） |
-
-这是一个长期投入，意味着我们会重写很多底层的东西：每一块都要确认里面所有的代码都能换成新许可证，换不了的就重写。
-只涉及 Captae 自己的代码；安装包附带的 yt-dlp、FFmpeg、aria2 这些独立程序一直保留它们自己的许可证。做法见 `docs/LICENSING.md`。
-为了到时候能换，提 PR 前要先同意贡献者协议（CLA），见 `CONTRIBUTING.md`。
 
 ## 许可证
 
