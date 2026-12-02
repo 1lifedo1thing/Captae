@@ -68,7 +68,7 @@
   addEventListener('keydown', e => { if (!e.metaKey && !e.ctrlKey) byKey = true; }, true);
   addEventListener('pointerdown', () => { byKey = false; }, true);
   const focusIfKey = el => { if (byKey && el) el.focus({ preventScroll: true }); };
-  let S = { inj: true, intro: false, qpref: '' };
+  let S = { inj: true, intro: false, qpref: '', xorig: false, xtheme: '' };
   try { S = { ...S, ...(await send({ t: 'get-settings' })) }; } catch { /* 用默认值 */ }
   // 界面语言由后台定（Captae 里选的，或者浏览器的界面语言）；换了语言以后新出来的按钮、卡片用新的
   await setLang(S.lang || 'zh-CN').catch(() => {});
@@ -2393,6 +2393,31 @@ svg { display: block; flex: none; }
       return problem(e, () => xImage(target));
     }
     const { post, imgs } = data;
+    // 若接口只返回前 4 张而网页 DOM 里有更多配图（X 最多 20 张），从网页补充未重复的图并取回 data URL
+    if (art && site?.images && post.media.length < 20) {
+      const mid = u => (String(u || '').match(/\/media\/([\w-]+)/) || [])[1] || '';
+      const seen = new Set(post.media.map(m => mid(m.url) || m.url));
+      const extra = site.images(art).list.filter(it => {
+        const k = mid(it.shown) || it.shown;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      }).slice(0, 20 - post.media.length);
+      if (extra.length) {
+        await Promise.all(extra.map(async it => {
+          const d = await send({ t: 'fetch-data', url: it.shown }).catch(() => '');
+          if (!d) return;
+          imgs[it.shown] = d;
+          const dim = await new Promise(res => {
+            const im = new Image();
+            im.onload = () => res({ w: im.naturalWidth || 0, h: im.naturalHeight || 0 });
+            im.onerror = () => res({ w: 0, h: 0 });
+            im.src = d;
+          });
+          post.media.push({ kind: 'photo', url: it.shown, w: dim.w, h: dim.h });
+        }));
+      }
+    }
     // 正文：网页上显示着 X 的译文（Grok 自动翻译）时译文从网页上读，原文用接口的；显示着原文时译文等选了「译文」「双语」再去读。
     // 长帖（超过 280 字）接口只给前一段：从网页上的原文补全（只要纯文字），网页上显示的是译文时先切到原文读完再切回来
     const have = post.segs.reduce((n, x) => n + x.s.length, 0);
@@ -2405,13 +2430,14 @@ svg { display: block; flex: none; }
       setTrans(shown);
       text = 'trans';
     } else if (shown.text) fill(shown.text);
-    let theme = pageDark() ? 'dark' : 'light', png = null, seq = 0, url = '';
+    let theme = (S.xtheme === 'light' || S.xtheme === 'dark') ? S.xtheme : (pageDark() ? 'dark' : 'light'), orig = !!S.xorig, png = null, seq = 0, url = '', cp = null;
     const prev = h('div', { class: 'cx-shot-prev' });
     const render = async () => {
       const my = ++seq;
+      if (cp) cp.replaceChildren(icon('copy', 14), tr('复制图片'));
       const holder = h('div', { class: 'cx-measure' });
       // cardHTML 里网页来的文字都转义过，图片是后台取回的 data URL；放在我们自己的封闭 Shadow DOM 里，网页碰不到
-      holder.innerHTML = xc.cardHTML(post, imgs, { theme, lang: lang(), text });
+      holder.innerHTML = xc.cardHTML(post, imgs, { theme, lang: lang(), text, orig });
       root.append(holder);
       try {
         await Promise.all([...holder.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
@@ -2437,16 +2463,18 @@ svg { display: block; flex: none; }
     const pick = k => {
       if (theme === k) return;
       theme = k;
+      S.xtheme = k;
       for (const b of seg.children) b.setAttribute('aria-checked', String(b.dataset.k === k));
+      send({ t: 'settings', patch: { xtheme: k } }).catch(() => {});
       render().catch(() => {});
     };
     for (const [k, label] of [['light', tr('浅色')], ['dark', tr('深色')]]) {
       seg.append(h('button', { attrs: { type: 'button', role: 'radio', 'aria-checked': String(theme === k) }, data: { k }, on: { click: () => pick(k) } }, label));
     }
-    // 原文 / 译文 / 双语：帖子在 X 上有翻译时才有这一行。网页上显示着原文、还没读过译文时，选了「译文」「双语」才去读（在网页上切到译文读完再切回来）
-    let opts = null;
+    // 原文 / 译文 / 双语（帖子在 X 上有翻译时） + 填满 / 原比例（有配图时，记进插件设置）
+    let tseg = null, fseg = null;
     if (canTrans) {
-      const tseg = h('div', { class: 'cx-seg', attrs: { role: 'radiogroup', 'aria-label': tr('帖子文字') } });
+      tseg = h('div', { class: 'cx-seg', attrs: { role: 'radiogroup', 'aria-label': tr('帖子文字') } });
       const mark = () => { for (const b of tseg.children) b.setAttribute('aria-checked', String(b.dataset.k === text)); };
       const pickText = async k => {
         if (text === k || tseg.dataset.busy) return;
@@ -2464,9 +2492,23 @@ svg { display: block; flex: none; }
       for (const [k, label] of [['orig', tr('原文')], ['trans', tr('译文')], ['both', tr('双语')]]) {
         tseg.append(h('button', { attrs: { type: 'button', role: 'radio', 'aria-checked': String(text === k) }, data: { k }, on: { click: () => pickText(k) } }, label));
       }
-      opts = h('div', { class: 'cx-shot-opts' }, tseg);
     }
-    const cp = btn(tr('复制图片'), async () => {
+    if (post.media.length) {
+      fseg = h('div', { class: 'cx-seg', attrs: { role: 'radiogroup', 'aria-label': tr('图片比例') } });
+      const pickFit = v => {
+        if (orig === v) return;
+        orig = v;
+        S.xorig = v;
+        for (const b of fseg.children) b.setAttribute('aria-checked', String((b.dataset.k === 'orig') === v));
+        send({ t: 'settings', patch: { xorig: v } }).catch(() => {});
+        render().catch(() => {});
+      };
+      for (const [k, label] of [['fill', tr('填满')], ['orig', tr('原比例')]]) {
+        fseg.append(h('button', { attrs: { type: 'button', role: 'radio', 'aria-checked': String((k === 'orig') === orig) }, data: { k }, on: { click: () => pickFit(k === 'orig') } }, label));
+      }
+    }
+    const opts = (tseg || fseg) ? h('div', { class: 'cx-shot-opts' }, ...(tseg ? [tseg] : []), ...(fseg ? [fseg] : [])) : null;
+    cp = btn(tr('复制图片'), async () => {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': png.blob })]);
         cp.replaceChildren(icon('tick', 14), tr('已复制'));
