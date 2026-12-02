@@ -1,10 +1,13 @@
 //! 微信视频号的分享链接（`weixin.qq.com/sph/…`，2026-11-30，第 9 批）：借用户在 Captae 里登录的腾讯元宝解析。
 //!
 //! 1. `yuanbao.tencent.com/api/weixin/get_parse_result`（带元宝的登录状态，hy_token）：分享链接换出 `playable_url`，里面有 token 和 eid。
-//! 2. `channels.weixin.qq.com/finder-preview/api/feed/get_feed_info`（不用登录，带 token、eid）：`data.object.objectDesc.media[0]` 里是
-//!    视频地址 `url` + `urlToken`、解密种子 `decodeKey`、各档 `spec`（`fileFormat`、宽高、`levelOrder`）。
-//! 3. 按 `levelOrder` 选能拿到的最高一档（正数越小越高；标称码率不可靠，见 work/channels/RESEARCH.md 第 1 节），地址后面加 `X-snsvideoflag=<fileFormat>`。
-//! 4. 下载走直链（queue.rs 的 run_channels），下完、入库之前用 ISAAC64 解开开头 128KB（isaac64.rs）。
+//! 2. `channels.weixin.qq.com/finder-preview/api/feed/get_feed_info`（不用登录，带 token、eid）。回复有两种样子：
+//!    - 2026-12 起实测到的：`data.feedInfo` 里直接给 `h264VideoInfo.videoUrl`、`h265VideoInfo.videoUrl`（带好 token 和 X-snsvideoflag），
+//!      没有 decodeKey，文件没加密。取 H.264 那个。
+//!    - 原来按 sdown、ltaoo 写的：`data.object.objectDesc.media[0]` 里是视频地址 `url` + `urlToken`、解密种子 `decodeKey`、
+//!      各档 `spec`（`fileFormat`、宽高、`levelOrder`）。按 `levelOrder` 选能拿到的最高一档（正数越小越高；标称码率不可靠，
+//!      见 work/channels/RESEARCH.md 第 1 节），地址后面加 `X-snsvideoflag=<fileFormat>`。
+//! 3. 下载走直链（queue.rs 的 run_channels）；有 decodeKey 时下完、入库之前用 ISAAC64 解开开头 128KB（isaac64.rs），没有就只核对开头是不是 ftyp。
 //!
 //! 只发登录状态和普通的请求头，不冒充别人的设备标识（ltaoo 的写法里写死了一串，不抄）。元宝的接口是内部接口，随时可能改：
 //! 回来的样子对不上时报「元宝的解析方式变了，暂时下不了」，不归成「未知」。同一时间只解析一条，两次之间至少隔 20 秒（元宝账号有被封的先例）。
@@ -99,7 +102,16 @@ fn pick_spec(specs: &[Value]) -> Option<&Value> {
     })
 }
 
-/// get_feed_info 的回复 → 视频
+/// 4 是视频；2 是图文、9 是直播，说清楚（别的不认识的照常往下走）
+fn media_type_ok(t: Option<i64>) -> Result<(), Failure> {
+    match t {
+        Some(2) => Err(Failure::new(ErrorCode::Unsupported, tr!("这条视频号是图文，现在只能下视频"), "get_feed_info mediaType 2")),
+        Some(9) => Err(Failure::new(ErrorCode::Unsupported, tr!("这是视频号直播，下不了"), "get_feed_info mediaType 9")),
+        _ => Ok(()),
+    }
+}
+
+/// get_feed_info 的回复 → 视频（新旧两种样子都认）
 pub fn parse_feed(v: &Value, fallback_title: Option<&str>, fallback_author: Option<&str>, cover: Option<&str>) -> Result<Video, Failure> {
     if let Some(e) = n(v, &["errCode"]).filter(|c| *c != 0) {
         let title = s(v, &["data", "errMsg", "title"]).or_else(|| s(v, &["errMsg"])).unwrap_or("");
@@ -109,14 +121,21 @@ pub fn parse_feed(v: &Value, fallback_title: Option<&str>, fallback_author: Opti
         }
         return Err(changed(format!("get_feed_info errCode {e}")));
     }
-    let obj = v.get("data").and_then(|d| d.get("object")).ok_or_else(|| changed(format!("get_feed_info: no data.object: {}", short(v))))?;
-    let desc = obj.get("objectDesc").ok_or_else(|| changed("get_feed_info: no objectDesc"))?;
-    // 4 是视频；2 是图文、9 是直播，说清楚（别的不认识的照常往下走）
-    match n(desc, &["mediaType"]) {
-        Some(2) => return Err(Failure::new(ErrorCode::Unsupported, tr!("这条视频号是图文，现在只能下视频"), "get_feed_info mediaType 2")),
-        Some(9) => return Err(Failure::new(ErrorCode::Unsupported, tr!("这是视频号直播，下不了"), "get_feed_info mediaType 9")),
-        _ => {}
+    let first_line = |t: &str| t.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| l.chars().take(80).collect::<String>());
+    // 2026-12 起的样子（12-02 和维护者一起用真元宝实测看到的）：`data.feedInfo` 里直接给 H.264、H.265 两个地址（已经带好 token、X-snsvideoflag），
+    // 没有 decodeKey、没有各档列表，下回来的文件开头就是 ftyp（没加密）。挑 H.264（剪辑软件、老电脑都能放）
+    if let Some(feed) = v.get("data").and_then(|d| d.get("feedInfo")).filter(|_| v["data"].get("object").is_none()) {
+        media_type_ok(n(feed, &["mediaType"]))?;
+        let url = s(feed, &["h264VideoInfo", "videoUrl"]).or_else(|| s(feed, &["videoUrl"])).or_else(|| s(feed, &["h265VideoInfo", "videoUrl"])).ok_or_else(|| changed(format!("get_feed_info: feedInfo has no videoUrl: {}", short(v))))?;
+        let spec = url::Url::parse(url).ok().and_then(|u| u.query_pairs().find(|(k, _)| k == "X-snsvideoflag").map(|(_, x)| x.to_string()));
+        let title = s(feed, &["description"]).and_then(first_line).or_else(|| fallback_title.and_then(first_line)).unwrap_or_else(|| tr!("微信视频号的视频"));
+        let author = s(v, &["data", "authorInfo", "nickname"]).or(fallback_author).map(str::to_string);
+        let cover = cover.or_else(|| s(feed, &["coverUrl"])).map(str::to_string);
+        return Ok(Video { title, author, cover, url: url.to_string(), decode_key: None, width: None, height: None, duration: None, spec });
     }
+    let obj = v.get("data").and_then(|d| d.get("object")).ok_or_else(|| changed(format!("get_feed_info: no data.object or data.feedInfo: {}", short(v))))?;
+    let desc = obj.get("objectDesc").ok_or_else(|| changed("get_feed_info: no objectDesc"))?;
+    media_type_ok(n(desc, &["mediaType"]))?;
     let media = desc.get("media").and_then(Value::as_array).and_then(|m| m.first()).ok_or_else(|| changed("get_feed_info: no media"))?;
     let base = s(media, &["url"]).ok_or_else(|| changed("get_feed_info: media has no url"))?;
     let mut url = join_token(base, s(media, &["urlToken"]).unwrap_or(""));
@@ -129,7 +148,6 @@ pub fn parse_feed(v: &Value, fallback_title: Option<&str>, fallback_author: Opti
         }
     }
     let decode_key = s(media, &["decodeKey"]).and_then(|k| k.trim().parse::<u64>().ok()).or_else(|| media.get("decodeKey").and_then(Value::as_u64)).filter(|k| *k != 0);
-    let first_line = |t: &str| t.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| l.chars().take(80).collect::<String>());
     let title = s(desc, &["description"]).and_then(first_line).or_else(|| fallback_title.and_then(first_line)).unwrap_or_else(|| tr!("微信视频号的视频"));
     let author = s(obj, &["contact", "nickname"]).or_else(|| s(obj, &["nickname"])).or(fallback_author).map(str::to_string);
     let dim = |k: &str| best.and_then(|b| n(b, &[k])).or_else(|| n(media, &[k])).and_then(|x| u32::try_from(x).ok()).filter(|x| *x > 0);
@@ -354,6 +372,40 @@ mod tests {
         // code 不是 0 时元宝说了原因：照说
         let e = parse_result(&json!({"code": 1001, "msg": "该视频暂不支持解析"})).unwrap_err();
         assert!(e.message.contains("该视频暂不支持解析"));
+    }
+
+    /// 2026-12 起实测到的回复（work/channels/probe/real-1202/，这里换成假的 token）：data.feedInfo、两个现成的地址、没有 decodeKey
+    #[test]
+    fn feed_info_shape() {
+        let h264 = "https://finder.video.qq.com/251/20302/stodownload?encfilekey=abc&token=t1&bizid=1023&idx=1&X-snsvideoflag=xWR113&sign=s1";
+        let h265 = "https://finder.video.qq.com/251/20302/stodownload?encfilekey=abc&token=t1&bizid=1023&idx=1&X-snsvideoflag=xWT158&sign=s2";
+        let mut f = json!({"errCode": 0, "errMsg": "", "data": {
+            "authorInfo": {"nickname": "作者甲", "headImgUrl": "https://wx.qlogo.cn/x"},
+            "feedInfo": {"videoUrl": h264, "description": "打造一家公司\n#话题", "mediaType": 4,
+                "h264VideoInfo": {"videoUrl": h264}, "h265VideoInfo": {"videoUrl": h265}, "coverUrl": "https://finder.video.qq.com/cover"},
+            "errMsg": {"type": 0}}});
+        let v = parse_feed(&f, Some("元宝的标题"), Some("元宝的作者"), None).unwrap();
+        assert_eq!(v.url, h264);
+        assert_eq!(v.decode_key, None);
+        assert_eq!(v.spec.as_deref(), Some("xWR113"));
+        assert_eq!(v.title, "打造一家公司");
+        assert_eq!(v.author.as_deref(), Some("作者甲"));
+        assert_eq!(v.cover.as_deref(), Some("https://finder.video.qq.com/cover"));
+        assert!(video_host_ok(&v.url));
+        // 元宝给了封面就用元宝的；没有 H.264 时退到 videoUrl、再退到 H.265
+        assert_eq!(parse_feed(&f, None, None, Some("https://y/cover")).unwrap().cover.as_deref(), Some("https://y/cover"));
+        f["data"]["feedInfo"]["h264VideoInfo"] = json!({});
+        assert_eq!(parse_feed(&f, None, None, None).unwrap().url, h264);
+        f["data"]["feedInfo"]["videoUrl"] = json!("");
+        assert_eq!(parse_feed(&f, None, None, None).unwrap().url, h265);
+        // 一个地址都没有：报接口变了
+        f["data"]["feedInfo"]["h265VideoInfo"] = json!({});
+        assert!(parse_feed(&f, None, None, None).unwrap_err().message.contains("元宝的解析方式变了"));
+        // 图文、直播照样说清楚
+        f["data"]["feedInfo"]["mediaType"] = json!(2);
+        assert!(parse_feed(&f, None, None, None).unwrap_err().message.contains("图文"));
+        // 两种都没有
+        assert!(parse_feed(&json!({"errCode": 0, "data": {"authorInfo": {}}}), None, None, None).unwrap_err().message.contains("元宝的解析方式变了"));
     }
 
     #[test]

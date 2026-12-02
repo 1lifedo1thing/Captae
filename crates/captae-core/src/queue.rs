@@ -1119,9 +1119,12 @@ impl Core {
                                     duration: v.duration,
                                     ..Default::default()
                                 });
-                                j.log(match &v.spec {
-                                    Some(spec) => tr!("用你登录的腾讯元宝解析到了预览档（{spec}），下完在这台电脑上解开", spec = spec),
-                                    None => tr!("用你登录的腾讯元宝解析到了视频，下完在这台电脑上解开"),
+                                // 新的接口回的地址没加密（channels.rs 开头），不说「下完解开」
+                                j.log(match (&v.spec, v.decode_key.is_some()) {
+                                    (Some(spec), true) => tr!("用你登录的腾讯元宝解析到了预览档（{spec}），下完在这台电脑上解开", spec = spec),
+                                    (None, true) => tr!("用你登录的腾讯元宝解析到了视频，下完在这台电脑上解开"),
+                                    (Some(spec), false) => tr!("用你登录的腾讯元宝解析到了视频（{spec}）", spec = spec),
+                                    (None, false) => tr!("用你登录的腾讯元宝解析到了视频"),
                                 });
                             });
                         }

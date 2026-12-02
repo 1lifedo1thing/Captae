@@ -279,15 +279,19 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
 - **借元宝解析**：`login.rs` 的 SITES 加了腾讯元宝（`yuanbao.tencent.com`，登录状态是 `hy_token`，设置里默认列出来、那一行写「元宝账号有被封的先例」）；`login::site_of` 把视频号分享链接对到元宝，
   所以任务带的是元宝的登录状态，失败那一行的「登录」按钮打开元宝。
   1. `POST yuanbao.tencent.com/api/weixin/get_parse_result`，`{"type":"video_channel_url","url":<分享链接>,"scene":1}`，带 Cookie：回 `data.playable_url`，里面有 token、eid。
-  2. `POST channels.weixin.qq.com/finder-preview/api/feed/get_feed_info`（不用登录），`{"baseReq":{"generalToken":token},"exportId":eid}`：`data.object.objectDesc.media[0]` 里是
-     `url` + `urlToken`、`decodeKey`、各档 `spec`。按 `levelOrder` 选最高一档（正数越小越高；标称码率不可靠），地址后加 `X-snsvideoflag=<fileFormat>`。
+  2. `POST channels.weixin.qq.com/finder-preview/api/feed/get_feed_info`（不用登录），`{"baseReq":{"generalToken":token},"exportId":eid}`。回复有两种样子，`channels::parse_feed` 都认：
+     - 2026-12-02 和维护者用真元宝实测到的：`data.feedInfo` 里直接给 `h264VideoInfo.videoUrl`、`h265VideoInfo.videoUrl`（带好 token、`X-snsvideoflag`），作者在 `data.authorInfo.nickname`，
+       没有 `decodeKey`，文件开头就是 `ftyp`（没加密）。取 H.264 那个（剪辑软件、老电脑都能放），没有就退到 `videoUrl`、再退到 H.265。两条真链接（5 分钟横屏 720p、15 秒竖屏）都下完、完整解码过。
+       回复原文存在维护者本机 `work/channels/probe/real-1202/`。
+     - 原来照 sdown、ltaoo 写的：`data.object.objectDesc.media[0]` 里是 `url` + `urlToken`、`decodeKey`、各档 `spec`。按 `levelOrder` 选最高一档（正数越小越高；标称码率不可靠），地址后加 `X-snsvideoflag=<fileFormat>`。
+       真元宝实测时没碰到这种，留着（接口哪天换回来照样能下）。
   只发登录状态和普通的请求头，不冒充别人的设备标识（ltaoo 写死了一串，不抄）。`login::plan` 对分享链接只用 Captae 里登录的元宝（插件带来的是 qq.com 的 cookie，没用）。
   同一时间只解析一条（前面有一条在解析时写「前面还有一条视频号在解析」），两次之间至少隔 20 秒（写「等 N 秒」）。两个请求各 20 秒超时，读回复也算在里面。
   - 回来的样子对不上：报「元宝的解析方式变了，暂时下不了」（不归成「未知」）；`code` 不是 0 且带了原因：照说「元宝说：…」。
   - 元宝那一步 HTTP 401/403、回复里说没登录：报「要先在 Captae 里登录腾讯元宝」（失败的 `site` 存原文「腾讯元宝」，界面翻译）；两步的 429 算请求太频繁（按网站要求放慢自动重试），5xx 算网络问题。
-  - `objectDesc.mediaType`：4 是视频；2（图文）、9（直播）说清楚下不了；视频本身看不了（「此内容暂时无法播放」）照原话说。
+  - `mediaType`（两种样子各在 `feedInfo`、`objectDesc` 里）：4 是视频；2（图文）、9（直播）说清楚下不了；视频本身看不了（「此内容暂时无法播放」）照原话说。
   - 视频地址只认 https、`qq.com` 下的（测试开关打开时除外）。标题取说明的第一个非空行。
-- **下载、解密**：视频地址是直链（aria2，没有就 Rust 自己下）；下完用 ISAAC64 解开开头 128KB（`isaac64.rs`：种子 decodeKey 放在 randrsl[0]，从 randrsl[255] 往前取，每个数按大端拆成 8 个字节异或）。
+- **下载、解密**：视频地址是直链（aria2，没有就 Rust 自己下）；有 `decodeKey` 时下完用 ISAAC64 解开开头 128KB（新的样子没有，只核对开头是 `ftyp`，任务记录里也不写「下完解开」）（`isaac64.rs`：种子 decodeKey 放在 randrsl[0]，从 randrsl[255] 往前取，每个数按大端拆成 8 个字节异或）。
   先在内存里解，开头是 `ftyp` 才写回、落盘（`sync_all`）；不是就删掉、报「解开以后不是视频，可能是加密的做法变了」；开头已经是 `ftyp` 的（上次解过）不再解。
   ISAAC64 自己写的，和 res-downloader（Apache-2.0）的 decrypt.js 在三个种子下生成的 131072 字节对过（测试里存了开头 64 字节、结尾 32 字节和整段的 SHA-256）。
   保存位置和普通视频一样；只要声音、只下一段、改格式、预设里下载之后的步骤都不做（照原样存 MP4，任务里说一句）。
@@ -299,7 +303,7 @@ AI 助手 `download` 的 `start` / `end` / `precise`（秒或「1:23」，错的
   手机端（`apps/ios`、`apps/android`）这一轮没做说明弹窗：手机上粘视频号链接也走 `Core::add`，没看过说明时报的就是上面那句，指回桌面端。
 - 测试开关 `CAPTAE_TEST_CHANNELS_ORIGIN=http://127.0.0.1:端口`：两个接口改到本机（解析成地址再查，只认 `http://127.0.0.1:端口`），只发假的 `hy_token=test`（不把真的登录状态发到本机）、不等 20 秒。
   实测（`test/b9_real.py`）：本机假的两个接口 + 用 res-downloader 的参考实现加密的测试视频：输入框的说法、说明弹窗、记住、选档、下完解开和原片逐字节一样、进素材库、设置那一行、没看说明时控制接口报错，都过。
-  真的元宝（用户登录一个小号）还没测：请求头够不够、回复的样子、登录过期怎么回，要实测以后再定。
+  真的元宝（维护者登录的小号，2026-12-02）：只带 Cookie 和普通请求头就够；第一次实测时回复是上面的新样子，原来的代码报「元宝的解析方式变了」，改了以后两条都下完。登录过期怎么回还没碰到。
 
 ### 4.12 订阅（`subs.rs`、桌面端 `subs_cmds.rs`、`pages/Subscriptions.tsx`，2026-11-30，参考 sdown）
 
