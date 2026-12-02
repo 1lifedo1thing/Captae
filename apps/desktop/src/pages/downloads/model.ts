@@ -190,7 +190,8 @@ export function stepsOf(j: Job, s: Settings | null, fresh: [number, number] | nu
         st = "err";
         sub = j.fail?.message || j.err || t("没有成功");
       } else if (j.state === "queue") sub = j.boost ? t("正在开始…") : t("排队中 · 最多同时下载{n}个", { n: s?.concurrency ?? 3 });
-      else if (j.state === "pause") sub = j.choose ? t("选好要下载的视频后继续") : t("已暂停 · 已下载的{size}会保留", { size: mb(j.got) });
+      // 重新打开 Captae 后恢复出来的暂停任务不记已下载多少（core queue.rs restore_queue），got 是 0：不写「已下载的 0 MB」，点继续照样接着下
+      else if (j.state === "pause") sub = j.choose ? t("选好要下载的视频后继续") : j.got > 0 ? t("已暂停 · 已下载的{size}会保留", { size: mb(j.got) }) : t("已暂停 · 已下载的部分会保留");
       else if (j.phase === "probe") sub = t("正在打开网页");
       else if (j.phase === "pick") sub = t("选一个清晰度，倒计时结束自动用{quality}", { quality: variantName(j) });
       else if (j.live && (j.phase === "merge" || j.phase === "post")) sub = j.rec?.interrupted ? t("上次退出时还在录，正在整理录到的部分") : t("正在保存录到的部分");
