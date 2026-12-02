@@ -1269,6 +1269,9 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
     let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let mut file: Option<PathBuf> = None;
     let mut merging_logged = false;
+    // 一行进度都没有：yt-dlp 看到保存位置里已经有同名的成品，直接跳过（它这时什么都不打印，只给出路径），见下面 reused
+    let mut saw_progress = false;
+    let started = std::time::SystemTime::now();
     let mut lines = BufReader::new(stdout).lines();
     // 录直播点了「停止并保存」：给 yt-dlp 发 SIGINT（Windows 是往它的控制台发 Ctrl-C，见 tools::interrupt），让它自己收尾，最多等到这个时刻
     let mut stop_by: Option<tokio::time::Instant> = None;
@@ -1301,6 +1304,7 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
         let Some(l) = next else { break };
         match parse_line(&l) {
             Line::Progress { status, got, total, fmt } => {
+                saw_progress = true;
                 let e = per_fmt.entry(fmt).or_insert((0.0, 0.0));
                 e.0 = got;
                 if let Some(t) = total {
@@ -1379,6 +1383,12 @@ async fn run_download(ctx: &Ctx, url: &str, info_json: Option<&Path>, out_dir: &
         return Err(errors::classify(&stderr, url).into());
     }
     let path = file.ok_or_else(|| anyhow!(tr!("yt-dlp 没有返回文件路径")))?;
+    // 同一个链接下到同一个文件夹、成品已经在了：yt-dlp 不重下，直接给出那个文件（0.4.0 起就这样）。
+    // 原来任务记录里什么都没写，零点几秒就「完成」，看着像出错（0.5.0 发版前 Devin Windows BL2）：写一句说清楚。
+    // 用了 --no-mtime，这次写出来的文件修改时间一定在开始之后，所以早于开始的就是原来就在的
+    if !saw_progress && std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t < started) {
+        ctx.h.update(|j| j.log(tr!("保存位置里已经有这个文件（之前下过），没有重新下载，直接用它")));
+    }
     Ok(Output { path, format_done: true })
 }
 

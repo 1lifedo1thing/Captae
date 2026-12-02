@@ -427,5 +427,6 @@
   "这条视频号是图文，现在只能下视频": "This Channels post is images and text. Only videos can be downloaded for now",
   "{title} · 实况": "{title} · Live Photo",
   "用你登录的腾讯元宝解析到了视频（{spec}）": "Read the video ({spec}) through your Tencent Yuanbao sign-in",
-  "用你登录的腾讯元宝解析到了视频": "Read the video through your Tencent Yuanbao sign-in"
+  "用你登录的腾讯元宝解析到了视频": "Read the video through your Tencent Yuanbao sign-in",
+  "保存位置里已经有这个文件（之前下过），没有重新下载，直接用它": "This file is already in the save folder from an earlier download, so it wasn't downloaded again"
 }

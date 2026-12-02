@@ -1036,6 +1036,9 @@ Linux 的附带程序不放 `/usr/bin`：会和系统的 ffmpeg、aria2c 冲突�
   安装钩子 `src-tauri/windows/installer-hooks.nsh`：装和卸之前结束安装目录里的附带程序（浏览器拉起的 captae.exe 不是桌面端的子进程；`stop-helpers.ps1`，
   安装程序是 32 位的，要运行 Sysnative 下的 64 位 PowerShell、进程列表从 WMI 取，32 位的 PowerShell 读不到 64 位进程的路径），装的时候再把旧的 captae.exe 挪开
   （结束以后到写新文件之间浏览器可能又拉起宿主），卸载删三个注册表键，勾了「删除应用程序数据」再删数据目录。
+  `stop-helpers.ps1` 不结束运行它的安装程序、卸载程序自己（从自己往上找的进程，加上名字是 `uninstall.exe`、`Au_.exe` 的）：手动运行新版安装程序、选「先卸载旧版」时，
+  新版原地运行旧版的 `uninstall.exe _?=安装目录`，原来连它也结束了，安装程序报「Unable to uninstall!」（0.5.0 发版前 Devin Windows U3）。0.4.0 及以前的卸载程序里还是旧脚本，
+  所以从这些版本手动升级时还会碰上（改选「不卸载」直接装就好，应用内更新不走卸载），从 0.5.0 往后不会。
   `captae.exe` 自己的版本资源（文件属性里的版本号）由 `crates/captae-cli/build.rs` 写（tauri-winres，和桌面端同一套），桌面端的由 tauri-build 写。
   安装程序不签名（2026-11-24 定：这一版是测试版），第一次打开会被 SmartScreen 拦，点「仍要运行」。
 - Linux：`scripts/build-release-linux.sh`（在 Ubuntu 22.04 上，glibc 2.35）→ deb 和 AppImage → `check-bundle-linux.sh`。aria2 官方没有 Linux 版，脚本从源码静态编（OpenSSL 3.5、c-ares、zlib、Expat、SQLite）；

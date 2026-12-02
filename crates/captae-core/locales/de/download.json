@@ -427,5 +427,6 @@
   "这条视频号是图文，现在只能下视频": "Dieser Channels-Beitrag besteht aus Bildern und Text. Derzeit lassen sich nur Videos herunterladen",
   "{title} · 实况": "{title} · Live Photo",
   "用你登录的腾讯元宝解析到了视频（{spec}）": "Video ({spec}) über deine Tencent-Yuanbao-Anmeldung gelesen",
-  "用你登录的腾讯元宝解析到了视频": "Video über deine Tencent-Yuanbao-Anmeldung gelesen"
+  "用你登录的腾讯元宝解析到了视频": "Video über deine Tencent-Yuanbao-Anmeldung gelesen",
+  "保存位置里已经有这个文件（之前下过），没有重新下载，直接用它": "Diese Datei liegt schon im Speicherort (früher heruntergeladen) und wurde nicht erneut geladen"
 }
