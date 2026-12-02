@@ -44,5 +44,6 @@
   "{n}个订阅没查成": {
     "one": "{n} Abo konnte nicht geprüft werden",
     "other": "{n} Abos konnten nicht geprüft werden"
-  }
+  },
+  "订阅§订阅页「订阅一个频道…」弹层里的提交按钮，动词": "Abonnieren"
 }

@@ -411,7 +411,7 @@ function AddPopover({ open, anchor, onClose, onAdd }: { open: boolean; anchor: R
         />
         <div className="cp-secpop-foot">
           <Button type="submit" size="sm" className="cp-pill" disabled={!url.trim()} loading={busy}>
-            {t("订阅")}
+            {t("订阅§订阅页「订阅一个频道…」弹层里的提交按钮，动词")}
           </Button>
         </div>
       </form>
