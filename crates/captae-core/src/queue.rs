@@ -1210,7 +1210,13 @@ impl Core {
                         h.update(|j| j.eng = Engine::Hls);
                     } else {
                         kind_hint = detect::media_kind_of_ext(head.filename.rsplit('.').next().unwrap_or(""));
-                        aria_name = Some(head.filename.clone());
+                        // 重新打开后继续（任务信息没存，要重读）：恢复回来的文件旁边还有 `.aria2` 标记，就是这个任务自己下到一半的，接着写它。
+                        // 换成网站给的文件名的话，保存位置里已经有下完的同名文件时（这次的半截当初就叫「x (2).mp4」），
+                        // 会另取新名字从头下，上次那半截没人管（0.5.0 发版前 Devin macOS R3，0.4.0 就这样）
+                        let resuming = job.path.as_ref().is_some_and(|p| PathBuf::from(format!("{}.aria2", p.display())).exists());
+                        if !resuming {
+                            aria_name = Some(head.filename.clone());
+                        }
                         let info = aria2::probe_info(&head);
                         // 电台流、要从现在开始录：存进「音乐」
                         let live = req.record_live && head.is_stream();
@@ -1801,7 +1807,8 @@ impl Core {
         // Rust 这边分不出 iPhone 和 iPad，所以不写设备名
         let phone = self.runner.kind() != "desktop";
         let secs = media.and_then(|m| m.duration);
-        let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        // 只认文件（图集传进来的是文件夹，大小在 run_gallery 里按整个文件夹算好了）
+        let bytes = std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len()).unwrap_or(0);
         let mut interrupted = false;
         h.update(|j| {
             j.state = JobState::Done;
@@ -1809,6 +1816,12 @@ impl Core {
             j.boost = false;
             j.speed = 0.0;
             j.got = j.size.max(j.got);
+            // 写真实的文件大小：下载中的预估只增不减（不让进度条倒退），YouTube 分段下载时 yt-dlp 中途的预估常常偏大好几倍，
+            // 原来一直留在「已完成」那一行和详情里（0.5.0 发版前 Devin macOS R2：写 743 MB，文件 173 MB；0.4.0 就这样）
+            if bytes > 0 && j.rec.is_none() {
+                j.size = mb(bytes as f64);
+                j.got = j.size;
+            }
             j.when = Some(tr!("刚刚"));
             j.done_at = Some(now_ms());
             match j.rec.as_mut() {
