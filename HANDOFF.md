@@ -1,6 +1,6 @@
 # Captae 交接文档
 
-2026-11-24 第三轮交接（含收尾修补和最后一轮，版本 0.2.0），2026-11-26 补了公开发布前的改动。2026-11-28 发了 0.3.0、2026-11-30 发了 0.4.0（见下面「公开发布」「0.4.0 发版前的测试和修复」）。下面是真实状态：做了什么、怎么构建和测试、测到什么程度、还有什么没做。
+2026-11-24 第三轮交接（含收尾修补和最后一轮，版本 0.2.0），2026-11-26 补了公开发布前的改动。2026-11-28 发了 0.3.0、2026-11-30 发了 0.4.0、2026-12-03 发了 0.5.0（见下面「公开发布」「0.4.0 发版前的测试和修复」「0.5.0 发版前的测试和修复」）。下面是真实状态：做了什么、怎么构建和测试、测到什么程度、还有什么没做。
 设计和架构看 `docs/DESIGN.md`，界面规范看 `docs/design/README.md`，动效看 `docs/MOTION.md`，多语言看 `docs/I18N.md`，许可证看 `docs/LICENSING.md` 和 `THIRD_PARTY_NOTICES.md`。
 
 ## 现在是什么
@@ -292,7 +292,7 @@ macOS、Windows、Linux 上的开源下载器（AGPL-3.0-or-later），四块共
   查出来、修了的（都不是这一版新改出来的）：
   - Windows 手动运行新版安装程序、选「先卸载旧版」报「Unable to uninstall!」：安装钩子 `stop-helpers.ps1` 把原地运行的旧版 `uninstall.exe` 也结束了。现在跳过自己往上的进程和卸载程序（b40abfa）；
     0.4.0 的卸载程序里还是旧脚本，从 0.4.0 手动升级还会碰上（发布说明写了改选「不卸载」），应用内更新不走这一步。
-  - 下到一半退出再继续，保存位置里有同名文件时另起新名字从头下（dfb1f09）；同名的两个直链任务同时在列表里时第二个接着写第一个的半截文件（这次的提交）。DESIGN 4.1。
+  - 下到一半退出再继续，保存位置里有同名文件时另起新名字从头下（dfb1f09）；同名的两个直链任务同时在列表里时第二个接着写第一个的半截文件（9bea488）。DESIGN 4.1。
   - 下完写的大小是下载中偏大的预估（YouTube 743 MB 实际 173 MB，dfb1f09）；同一个链接再下一次时 yt-dlp 直接用已有的文件、记录里什么都没写（b40abfa）；重开后暂停的任务写「已下载的 0 MB 会保留」（a14fdee）。
 
 ## 目录
@@ -454,6 +454,15 @@ scripts/render-dmg-background.sh              # 改了安装包窗口的背景�
   三个安装包和 CI 日志的 SHA256 对上、四个签名核对过、SHA256SUMS.txt 和本机逐个核对过。发布说明写了 macOS 11 上装着 0.3.0 的先别更新（最低系统改成 12）。
   测试和修复见上面「0.4.0 发版前的测试和修复」，过程记在维护者本机 `work/release-0.4.0/PLAN.md`。候选分支 `rc/0.4.0` 用完删了。
   发布后 Devin 三台从 0.3.0 真的走了一次应用内更新到 0.4.0（Windows NSIS、Linux AppImage、macOS）：都过；在下的任务接着下（Windows、macOS 测到）、插件跟着换（Windows、macOS 自己跟上，Linux 手动点了刷新，见上面「待查」）。
+- 2026-12-03 发布了 v0.5.0（GitHub 记 2026-12-02T18:21:56Z）：https://github.com/sol1560/Captae/releases/tag/v0.5.0 （标签指向 9bea488；dmg、Windows 安装程序、deb、AppImage，四个平台的更新包和 `.sig`、`latest.json`，
+  4 个 GPL 源码包（附带程序版本没变，沿用 0.4.0 的）、SHA256SUMS.txt，共 15 个文件）。macOS 包用 9bea488 本机打的（公证 0 条提醒、check-bundle 全过），
+  Windows / Linux 是 release-winlinux.yml 46934268723 按标签打的（检查都过，Windows 两条提醒是没签名）；`release-sign-updates.sh v0.5.0 --run 46934268723` 先 `--no-upload` 演练再上传，
+  三个安装包和 CI 日志的 SHA256 对上、四个签名核对过、SHA256SUMS.txt 和本机 14 个文件逐个核对过。合进了 PR #7、#9；issue #8 推送合并时没被「Closes #8」自动关，留给维护者决定。
+  测试和修复见上面「0.5.0 发版前的测试和修复」，过程记在维护者本机 `work/release-0.5.0/PLAN.md`。候选分支 `rc/0.5.0`、`test/sdown-b1-b7` 用完删了。
+  发布后 Devin 三台从 0.4.0 真的走了一次应用内更新到 0.5.0（证据在 `work/release-0.5.0/devin/ev-update-*`）：自己查到新版、后台下好、「重新打开」装上、「已更新到 0.5.0」只弹一次、关于页 0.5.0，三台都过；
+  Windows 安装程序静默装完，没有文件占用。更新时在下的任务接着下：Windows（16% 时更新，没点继续就接着下完）、macOS（41%）测到，Linux 那次更新前就快下完了，没测到（Linux 重开接着下在发版前测过）。
+  插件跟着换：Windows 约 2 分钟扩展页就是 0.5.0；macOS、Linux 那两台 Chrome 加不上解压的插件（Linux 连最小的测试插件都加不上），只核到插件文件换成了 0.5.0。
+  看到但不改的小地方（以前就这样）：`captae --version` 不认（`captae help` 第一行是版本）；超过 1 GiB 的直链下载中总大小按 aria2 的读数算，aria2 只给一位小数（1.1GiB），比真实大小少几个百分点，下完写真实大小。
 - 以后在本地分支 `public-main` 上开发（跟踪公开仓库的 `main`）。旧历史在本地 `round3` 等分支和远端 `archive`（`Captae-archive`），不要推到公开仓库。
 - 发新版：先写这一版的更新说明 `apps/desktop/release-notes/<版本>.json`（8 种语言，应用里更新前后都显示它，发版脚本没有它就停）→ 改四处版本号 → macOS 用 `scripts/build-release.sh`（也打出应用内更新用的 `.app.tar.gz` 和签名）→ 推标签、建草稿 Release 传 dmg 和源码包 → 手动运行 `release-winlinux.yml`（填标签、勾上传）
   → `scripts/release-sign-updates.sh <标签>`（签 Windows / Linux 的更新签名、生成 `latest.json`、补 `SHA256SUMS.txt`，见 DESIGN 15.6）→ 发布。点「发布」那一刻，装着 0.3.0 以后版本的用户就会收到更新。
