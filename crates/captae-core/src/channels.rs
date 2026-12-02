@@ -154,11 +154,17 @@ fn video_host_ok(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| h == "qq.com" || h.ends_with(".qq.com")))
 }
 
-/// 实测用的测试开关：CAPTAE_TEST_CHANNELS_ORIGIN=http://127.0.0.1:端口（只认本机）
+/// 调试版的测试开关：CAPTAE_TEST_CHANNELS_ORIGIN=http://127.0.0.1:端口（只认本机）。
+/// 正式版编译不进去，永远是 None（打包检查会查程序里有没有 CAPTAE_TEST_ 这类字样；0.5.0 发版前 Windows 打包检查拦下来过）
+#[cfg(debug_assertions)]
 fn test_origin() -> Option<String> {
     let o = std::env::var("CAPTAE_TEST_CHANNELS_ORIGIN").ok()?;
     let u = url::Url::parse(&o).ok()?;
     (u.scheme() == "http" && u.host_str() == Some("127.0.0.1") && u.port().is_some() && u.path() == "/").then(|| o.trim_end_matches('/').to_string())
+}
+#[cfg(not(debug_assertions))]
+fn test_origin() -> Option<String> {
+    None
 }
 
 /// HTTP 状态码不对：401 / 403 要登录（只有元宝那一步），429 太频繁，5xx 对方出错，别的算接口变了

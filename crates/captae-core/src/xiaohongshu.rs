@@ -158,6 +158,17 @@ fn signed_in(jar: &crate::login::Jar) -> bool {
     ["https://www.xiaohongshu.com/", "https://www.rednote.com/"].iter().any(|u| jar.header_for(u).is_some_and(|c| !c.is_empty()))
 }
 
+/// 调试版的测试开关：CAPTAE_TEST_XHS_ORIGIN=http://127.0.0.1:端口 时笔记网页改到本机的测试服务上读（只认本机）。
+/// 正式版编译不进去，永远是 None（打包检查会查程序里有没有 CAPTAE_TEST_ 这类字样）
+#[cfg(debug_assertions)]
+fn test_origin() -> Option<String> {
+    std::env::var("CAPTAE_TEST_XHS_ORIGIN").ok().filter(|o| o.starts_with("http://127.0.0.1:"))
+}
+#[cfg(not(debug_assertions))]
+fn test_origin() -> Option<String> {
+    None
+}
+
 fn host_of(u: &str) -> String {
     url::Url::parse(u).ok().and_then(|x| x.host_str().map(str::to_ascii_lowercase)).unwrap_or_default()
 }
@@ -200,7 +211,7 @@ pub async fn probe(http: &reqwest::Client, url: &str, jar: Option<&crate::login:
         url.to_string()
     };
     let id = note_id(&start)?;
-    let test = std::env::var("CAPTAE_TEST_XHS_ORIGIN").ok().filter(|o| o.starts_with("http://127.0.0.1:"));
+    let test = test_origin();
     if test.is_none() && !jar.is_some_and(signed_in) {
         return None;
     }
