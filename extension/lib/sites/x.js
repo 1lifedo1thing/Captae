@@ -122,7 +122,7 @@ function photos(a) {
     const id = (img.src.match(/\/media\/([\w-]+)/) || [])[1];
     if (id && !ids.has(id)) ids.set(id, img.currentSrc || img.src);
   }
-  return [...ids.values()].slice(0, 4);
+  return [...ids.values()].slice(0, 20);
 }
 function sized(u, name) {
   try {

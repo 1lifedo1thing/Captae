@@ -374,8 +374,10 @@ chrome.alarms.onAlarm.addListener(a => { if (a.name === 'ping') connState(); });
 chrome.runtime.onStartup.addListener(() => connState());
 
 /* ---------------- 设置 ---------------- */
-/* qpref：用户上次选的清晰度；没选过是空的，界面默认选「推荐」那档（1080p 及以下最高的） */
-const DEF = { inj: true, intro: false, qpref: '' };
+/* qpref：用户上次选的清晰度；没选过是空的，界面默认选「推荐」那档（1080p 及以下最高的）
+ * xorig：X 帖子图片卡片是否按原始比例完整显示（默认 false：填满宫格）
+ * xtheme：X 帖子图片卡片上次选的配色（'light' | 'dark'；空时跟随网页浅深） */
+const DEF = { inj: true, intro: false, qpref: '', xorig: false, xtheme: '' };
 async function settings() { await langReady; return { ...DEF, ...(await chrome.storage.local.get(Object.keys(DEF))), lang: lang() }; }
 
 /* ---------------- 登录状态（规则见 docs/DESIGN.md 第 5 节「浏览器插件带来的」） ----------------
@@ -969,8 +971,16 @@ async function xPost(id) {
   if (!r) throw Object.assign(new Error(tr('连不上 X')), { code: 'X_OFFLINE' });
   const p = normalize(r.ok ? await r.json().catch(() => null) : null);
   if (!p) throw Object.assign(new Error(tr('读不到这条帖子')), { code: 'X_UNAVAILABLE' });
+  const urls = imageUrls(p);
   const imgs = {};
-  await Promise.all(imageUrls(p).map(async u => { imgs[u] = await fetchData(bigUrl(u)).catch(() => fetchData(u)).catch(() => ''); }));
+  let next = 0;
+  const worker = async () => {
+    while (next < urls.length) {
+      const u = urls[next++];
+      imgs[u] = await fetchData(bigUrl(u)).catch(() => fetchData(u)).catch(() => '');
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, urls.length) }, worker));
   return { post: p, imgs };
 }
 
