@@ -1412,8 +1412,10 @@ impl Core {
             }
             Engine::Aria2 => {
                 let name = aria_name.ok_or_else(|| anyhow!(tr!("没有拿到文件名")))?;
+                // 这个任务开始前就记着这个文件（暂停过、重开 Captae 恢复的）：是它自己的半截，可以接着写
+                let own = job.path.as_deref() == Some(out_dir.join(&name).as_path());
                 h.update(|j| j.path = Some(out_dir.join(&name)));
-                aria2::download(&ctx, &job.url, &out_dir, &name).await?
+                aria2::download(&ctx, &job.url, &out_dir, &name, own).await?
             }
             Engine::Hls => {
                 let (media, audio) = hls_pick.ok_or_else(|| anyhow!(tr!("没有可用的清晰度")))?;
@@ -1623,7 +1625,7 @@ impl Core {
                 j.log(tr!("开始下载§任务记录"));
             });
             self.persist_queue();
-            let got = if ctx.tools.has(crate::tools::Tool::Aria2) { aria2::download(ctx, &v.url, &out_dir, &fname).await } else { crate::engine::direct::run(ctx, &v.url, &target).await };
+            let got = if ctx.tools.has(crate::tools::Tool::Aria2) { aria2::download(ctx, &v.url, &out_dir, &fname, snap.path.as_deref() == Some(target.as_path())).await } else { crate::engine::direct::run(ctx, &v.url, &target).await };
             // 视频地址过期（CDN 回 400 / 401 / 403 / 404）：说清楚；存的解析结果标成旧的，点「重试」会重新解析
             got.map_err(|e| {
                 let f = crate::errors::from_anyhow(&e, &snap.url);
