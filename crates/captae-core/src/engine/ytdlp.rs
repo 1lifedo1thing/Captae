@@ -165,8 +165,10 @@ pub fn download_args(req: &AddRequest, out_dir: &Path, tmp: &Path, ffmpeg: Optio
         // DASH / HLS 分段站点：同时下几段，跟着「下载加速」走
         a.extend(["-N".into(), (n / 2).clamp(1, 8).to_string()]);
     }
+    // 录直播不加（0.5.0 发版前审查低-1）：直播流没有总长度，按块发 Range 服务器可能回 206 / 416，录到一半就停；aria2 那边录直播本来就关掉了
     let bilibili_chunked = req.section.is_none()
         && !shape.image
+        && !req.record_live
         && is_bilibili_url(&req.url)
         && !req.raw_args.as_ref().is_some_and(|args| {
             args.iter().any(|arg| arg == "--http-chunk-size" || arg.starts_with("--http-chunk-size="))
@@ -1806,6 +1808,10 @@ mod tests {
         assert!(r.section.is_some());
         let a = bilibili_test_args(&r, Shape::default(), None);
         assert!(!a.iter().any(|v| v == "--http-chunk-size"));
+        // 录直播也不加
+        let live = AddRequest { url: "https://live.bilibili.com/21452505".into(), record_live: true, ..Default::default() };
+        let a = bilibili_test_args(&live, Shape::default(), None);
+        assert!(!a.iter().any(|v| v == "--http-chunk-size" || v == "http:native"));
     }
 
     #[test]

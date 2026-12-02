@@ -124,7 +124,7 @@ export const CSS = `
 
 /* ---------------- 图片帖 ----------------
  * 帖子自己的图（引用帖里的不算）：a[href$="/photo/<n>"] 里的 img，地址 pbs.twimg.com/media/<编号>?format=jpg&name=small。
- * 原图把 name 换成 orig（format 不变）；取不到原图时用 name=large。按 /photo/<n> 的 n 排顺序（X 一条帖子最多 4 张） */
+ * 原图把 name 换成 orig（format 不变）；取不到原图时用 name=large。按 /photo/<n> 的 n 排顺序（X 一条帖子最多 20 张，2026-11 起；原来是 4 张） */
 function photos(a) {
   const seen = new Map();
   for (const l of a.querySelectorAll('a[href*="/photo/"]')) {

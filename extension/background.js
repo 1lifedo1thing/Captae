@@ -973,11 +973,13 @@ async function xPost(id) {
   if (!p) throw Object.assign(new Error(tr('读不到这条帖子')), { code: 'X_UNAVAILABLE' });
   const urls = imageUrls(p);
   const imgs = {};
+  // 超过 4 张时格子小，配图取 medium（最长边 1200）就够画；20 张都取 large（2048）时这一条消息可能有几十 MB，插件消息有上限
+  const big = p.media.length > 4 ? u => bigUrl(u).replace(/([?&]name=)large\b/, '$1medium') : bigUrl;
   let next = 0;
   const worker = async () => {
     while (next < urls.length) {
       const u = urls[next++];
-      imgs[u] = await fetchData(bigUrl(u)).catch(() => fetchData(u)).catch(() => '');
+      imgs[u] = await fetchData(big(u)).catch(() => fetchData(u)).catch(() => '');
     }
   };
   await Promise.all(Array.from({ length: Math.min(6, urls.length) }, worker));

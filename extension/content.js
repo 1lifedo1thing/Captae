@@ -2237,12 +2237,20 @@ svg { display: block; flex: none; }
     for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
     return b;
   }
-  /** 帖子的编号：帖子里第一个「/用户名/status/数字」的链接（发帖时间那个），帖子页面上的主帖没有时用网址里的 */
+  /** 帖子的编号：用站点模块认（x.js 的 note，跳过引用帖和它外面那层盖满整块的链接）。
+   *  帖子页上引用了别的帖子的主帖，第一个帖子链接是引用帖外层那个（2026-12-02 实测），原来取第一个链接会做成被引用的那条。
+   *  站点模块还没加载好时退回第一个「/用户名/status/数字」的链接；都认不出时只有最外层的帖子用网址里的编号 */
   function postId(a) {
-    for (const l of a.querySelectorAll('a[href*="/status/"]')) {
-      const m = (l.getAttribute('href') || '').match(/^\/\w{1,15}\/status\/(\d+)$/);
-      if (m) return m[1];
+    if (site?.note) {
+      const own = site.note(a)?.key;
+      if (own) return own;
+    } else {
+      for (const l of a.querySelectorAll('a[href*="/status/"]')) {
+        const m = (l.getAttribute('href') || '').match(/^\/\w{1,15}\/status\/(\d+)$/);
+        if (m) return m[1];
+      }
     }
+    if (a.parentElement?.closest('article')) return '';
     return (location.pathname.match(/\/status\/(\d+)/) || [])[1] || '';
   }
   const postFromUrl = u => (String(u || '').match(/\/status(?:es)?\/(\d+)/) || [])[1] || '';
@@ -2393,8 +2401,9 @@ svg { display: block; flex: none; }
       return problem(e, () => xImage(target));
     }
     const { post, imgs } = data;
-    // 若接口只返回前 4 张而网页 DOM 里有更多配图（X 最多 20 张），从网页补充未重复的图并取回 data URL
-    if (art && site?.images && post.media.length < 20) {
+    // 若接口只返回前 4 张而网页 DOM 里有更多配图（X 最多 20 张），从网页补充未重复的图并取回 data URL。
+    // 只在接口回的就是这条帖子时补（编号对不上时补进来的是别的帖子的图）；按网页上的顺序放，最多 6 路同时取，和后台 xPost 一样
+    if (art && site?.images && String(post.id) === String(id) && post.media.length < 20) {
       const mid = u => (String(u || '').match(/\/media\/([\w-]+)/) || [])[1] || '';
       const seen = new Set(post.media.map(m => mid(m.url) || m.url));
       const extra = site.images(art).list.filter(it => {
@@ -2404,18 +2413,31 @@ svg { display: block; flex: none; }
         return true;
       }).slice(0, 20 - post.media.length);
       if (extra.length) {
-        await Promise.all(extra.map(async it => {
-          const d = await send({ t: 'fetch-data', url: it.shown }).catch(() => '');
-          if (!d) return;
-          imgs[it.shown] = d;
-          const dim = await new Promise(res => {
-            const im = new Image();
-            im.onload = () => res({ w: im.naturalWidth || 0, h: im.naturalHeight || 0 });
-            im.onerror = () => res({ w: 0, h: 0 });
-            im.src = d;
-          });
-          post.media.push({ kind: 'photo', url: it.shown, w: dim.w, h: dim.h });
-        }));
+        // 超过 4 张时格子小，取 medium（最长边 1200）就够，消息也小
+        const many = post.media.length + extra.length > 4;
+        const got = new Array(extra.length);
+        let next = 0;
+        const worker = async () => {
+          while (next < extra.length) {
+            const i = next++;
+            const u = many ? extra[i].shown.replace(/([?&]name=)large\b/, '$1medium') : extra[i].shown;
+            const d = await send({ t: 'fetch-data', url: u }).catch(() => '');
+            if (!d) continue;
+            const dim = await new Promise(res => {
+              const im = new Image();
+              im.onload = () => res({ w: im.naturalWidth || 0, h: im.naturalHeight || 0 });
+              im.onerror = () => res({ w: 0, h: 0 });
+              im.src = d;
+            });
+            got[i] = { url: extra[i].shown, d, dim };
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(6, extra.length) }, worker));
+        for (const g of got) {
+          if (!g) continue;
+          imgs[g.url] = g.d;
+          post.media.push({ kind: 'photo', url: g.url, w: g.dim.w, h: g.dim.h });
+        }
       }
     }
     // 正文：网页上显示着 X 的译文（Grok 自动翻译）时译文从网页上读，原文用接口的；显示着原文时译文等选了「译文」「双语」再去读。
@@ -2493,7 +2515,8 @@ svg { display: block; flex: none; }
         tseg.append(h('button', { attrs: { type: 'button', role: 'radio', 'aria-checked': String(text === k) }, data: { k }, on: { click: () => pickText(k) } }, label));
       }
     }
-    if (post.media.length) {
+    // 自己没图、引用的帖子有图时也给（引用帖的图同样按这个选项画，没有这一组就改不回来）
+    if (post.media.length || post.quote?.media?.length) {
       fseg = h('div', { class: 'cx-seg', attrs: { role: 'radiogroup', 'aria-label': tr('图片比例') } });
       const pickFit = v => {
         if (orig === v) return;

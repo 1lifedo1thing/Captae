@@ -770,26 +770,33 @@ fn display_size_of(s: &Value) -> Option<(u32, u32)> {
     Some(if rot == 90 { (h, w) } else { (w, h) })
 }
 
-/// 字幕里的中日韩文字是哪一种：fontconfig 的语言代码 zh-cn / ja / ko（有韩文按韩文，有假名按日文，只有汉字按中文）
+/// 字幕里的中日韩文字是哪一种：fontconfig 的语言代码 zh-cn / ja / ko。
+/// 按数量判断（0.5.0 发版前审查，2026-12-02）：韩文比汉字和假名加起来还多才算韩文；假名至少有汉字的五分之一才算日文；
+/// 其余有汉字、假名、韩文或中日韩标点的都按中文。原来出现一个假名或韩文字就整份换字体，中文里夹一个「の」、一句韩文，
+/// 选到的日文、韩文字体缺简体字，又回到 libass 自己补字，有的 Mac 上就是方框（issue #5）。
+/// 「・」「ー」和半角的「･」「ｰ」中文里也常用（译名的间隔号、网络用语），只算标点，不算假名。
 fn cjk_lang(text: &str) -> Option<&'static str> {
-    let (mut han, mut kana, mut hangul) = (false, false, false);
+    let (mut han, mut kana, mut hangul, mut punct) = (0usize, 0usize, 0usize, false);
     for c in text.chars() {
         // 双语字幕的 ASS 里花括号、反斜杠换成了全角的（subtitle.rs 的 ass_text），不算中文
         if matches!(c, '｛' | '｝' | '＼') {
             continue;
         }
         match c as u32 {
-            0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7AF | 0xD7B0..=0xD7FF => hangul = true,
-            0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => kana = true,
-            0x3000..=0x303F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFF01..=0xFF65 | 0x20000..=0x3134F => han = true,
+            0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7AF | 0xD7B0..=0xD7FF => hangul += 1,
+            // 排在假名那一行前面：这几个在假名的范围里，但中文里也用
+            0x30A0 | 0x30FB | 0x30FC | 0xFF65 | 0xFF70 => punct = true,
+            0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => kana += 1,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3134F => han += 1,
+            0x3000..=0x303F | 0xFF01..=0xFF64 => punct = true,
             _ => {}
         }
     }
-    if hangul {
+    if hangul > 0 && hangul >= han + kana {
         Some("ko")
-    } else if kana {
+    } else if kana > 0 && kana * 5 >= han {
         Some("ja")
-    } else if han {
+    } else if han + kana + hangul > 0 || punct {
         Some("zh-cn")
     } else {
         None
@@ -1290,6 +1297,18 @@ mod tests {
         // 韩文
         assert_eq!(cjk_font_for("안녕하세요", "macos"), Some("Apple SD Gothic Neo"));
         assert_eq!(cjk_font_for("한국어 字幕", "linux"), Some("Noto Sans CJK KR"));
+        // 中文里夹着「・」「ー」、半角「･」「ｰ」：还是中文（日文字体缺简体字，issue #5 的方框会回来）
+        assert_eq!(cjk_font_for("列奥纳多・迪卡普里奥主演的电影", "macos"), Some("Hiragino Sans GB"));
+        assert_eq!(cjk_font_for("这个真的太好看了ーー", "windows"), Some("Microsoft YaHei"));
+        assert_eq!(cjk_font_for("半角的･和ｰ也一样", "macos"), Some("Hiragino Sans GB"));
+        assert_eq!(cjk_font_for("・ー", "linux"), Some("Noto Sans CJK SC"));
+        // 中文里偶尔一个假名、一句韩文：按中文
+        assert_eq!(cjk_font_for("我最喜欢的日本の动画和音乐都在这里了", "macos"), Some("Hiragino Sans GB"));
+        assert_eq!(cjk_font_for("他说了一句 감사합니다 然后就离开了这个地方", "macos"), Some("Hiragino Sans GB"));
+        // 日文里汉字多、假名少的一句：假名有汉字的五分之一以上，还是日文
+        assert_eq!(cjk_font_for("東京都知事選挙の結果が発表された", "macos"), Some("Hiragino Sans"));
+        // 韩文里夹着汉字：韩文多就是韩文
+        assert_eq!(cjk_font_for("대한민국 大韓民國 만세", "windows"), Some("Malgun Gothic"));
     }
 
     use super::*;
