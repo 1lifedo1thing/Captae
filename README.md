@@ -185,7 +185,7 @@ scripts/build-release.sh                          # 准备附带程序、打 dmg
 
 ## 许可证
 
-Captae 自己的代码是 AGPL-3.0-or-later 许可（`LICENSE`），以后的切换计划见上面「路线图」。安装包附带的 yt-dlp、FFmpeg、aria2 是独立程序，各自保留自己的许可证（含 GPL），
+Captae 自己的代码是 AGPL-3.0-or-later 许可（`LICENSE`）。安装包附带的 yt-dlp、FFmpeg、aria2 是独立程序，各自保留自己的许可证（含 GPL），
 界面用到的开源组件、字体和图片见 `THIRD_PARTY_NOTICES.md` 和 `licenses/`。
 
 ## 赞助

@@ -178,23 +178,9 @@ scripts/build-release.sh                          # prepares the bundled program
 More, all in Chinese: handoff notes `HANDOFF.md` (current state, testing status, what's not done yet), design and architecture `docs/DESIGN.md`, UI guidelines `docs/design/README.md`, motion guidelines `docs/MOTION.md`, localization `docs/I18N.md`,
 licensing and business model `docs/LICENSING.md`. Instructions for AI assistants are in English: `skills/captae/SKILL.md`.
 
-## Roadmap
-
-The license will loosen step by step as the project grows:
-
-| When | License for Captae's own code |
-|---|---|
-| Now | AGPL-3.0-or-later |
-| 5,000 stars on GitHub | Start moving to MIT, step by step |
-| 10,000 stars on GitHub | Start moving to the Unlicense (public domain) |
-
-This is a long-term commitment, and it means rewriting a lot of the foundations: for each part we have to confirm that all of its code can move to the new license, and rewrite whatever can't.
-It only covers Captae's own code; the standalone programs bundled in the installer, such as yt-dlp, FFmpeg and aria2, always keep their own licenses. How it works: `docs/LICENSING.md` (in Chinese).
-To make the switch possible, you need to agree to the Contributor License Agreement (CLA) before opening a PR; see `CONTRIBUTING.md` (the agreement has an English version).
-
 ## License
 
-Captae's own code is licensed under AGPL-3.0-or-later (`LICENSE`); see “Roadmap” above for the plan to switch later. The yt-dlp, FFmpeg and aria2 bundled in the installer are standalone programs that keep their own licenses (including GPL).
+Captae's own code is licensed under AGPL-3.0-or-later (`LICENSE`). The yt-dlp, FFmpeg and aria2 bundled in the installer are standalone programs that keep their own licenses (including GPL).
 Open-source components, fonts and images used in the interface are listed in `THIRD_PARTY_NOTICES.md` and `licenses/`.
 
 ## Sponsor
